@@ -1,6 +1,7 @@
 from typing import Any, cast
 
 from antlr4 import CommonTokenStream, InputStream, ParseTreeWalker
+from antlr4.error.ErrorStrategy import ParseCancellationException
 from returns.functions import not_
 from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
@@ -10,8 +11,8 @@ from bpmncwpverify.antlr.CwpListener import CwpListener
 from bpmncwpverify.antlr.CwpParser import CwpParser
 from bpmncwpverify.builder.cwp_builder import CwpBuilder
 from bpmncwpverify.core.cwp import Cwp, CwpEdge, CwpState
-from bpmncwpverify.core.error import Error, ErrorException
-from bpmncwpverify.core.state import State
+from bpmncwpverify.core.error import CwpSyntaxError, Error, ErrorException
+from bpmncwpverify.core.state import State, ThrowingErrorListener
 
 
 class CwpMermaidParser:
@@ -114,10 +115,14 @@ class CwpMermaidParser:
             return Success(None)
 
     @staticmethod
-    def _parse_tree(mmd_str: str) -> CwpParser.DiagramContext:
+    def parse_tree(mmd_str: str) -> CwpParser.DiagramContext:
         lexer = CwpLexer(InputStream(mmd_str))
+        lexer.removeErrorListeners()
+        lexer.addErrorListener(ThrowingErrorListener())
         token_stream = CommonTokenStream(lexer)
         parser = CwpParser(token_stream)
+        parser.removeErrorListeners()
+        parser.addErrorListener(ThrowingErrorListener())
 
         return cast(CwpParser.DiagramContext, cast(Any, parser).diagram())
 
@@ -126,8 +131,10 @@ class CwpMermaidParser:
         listener = CwpMermaidParser._BuilderListener(CwpBuilder(), state)
 
         try:
-            tree = CwpMermaidParser._parse_tree(mmd_str)
+            tree = CwpMermaidParser.parse_tree(mmd_str)
             ParseTreeWalker().walk(listener, tree)
+        except ParseCancellationException as e:
+            return Failure(CwpSyntaxError(str(e)))
         except ErrorException as e:
             assert e.args, "Error does not have enough arguments"
             return Failure(e.error)

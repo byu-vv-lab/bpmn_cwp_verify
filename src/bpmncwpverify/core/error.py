@@ -652,6 +652,14 @@ class StateArraySizeError(Error):
         )
 
 
+class CwpSyntaxError(Error):
+    __slots__ = ("msg",)
+
+    def __init__(self, msg: str) -> None:
+        self.msg = msg
+        super().__init__()
+
+
 class StateSyntaxError(Error):
     __slots__ = "msg"
 
@@ -1006,6 +1014,8 @@ def get_error_message(error: Error) -> str:
                 location_second = f", previously defined at line {prev_line.unwrap()}:{prev_column.unwrap()}"
 
             return f"STATE ERROR: multiple definition of '{id}'{location_first}{location_second}"
+        case CwpSyntaxError(msg=msg):
+            return f"CWP SYNTAX ERROR: {msg}"
         case StateSyntaxError(msg=msg):
             return f"STATE SYNTAX ERROR: {msg}"
         case PromelaUnsupportedExpressionError(element_id=element_id, reason=reason):

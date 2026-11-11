@@ -1,12 +1,13 @@
 from typing import Protocol, cast
 
 from antlr4 import CommonTokenStream, InputStream, ParseTreeWalker
+from antlr4.error.ErrorStrategy import ParseCancellationException
 from returns.result import Failure, Result, Success
 
 from bpmncwpverify.antlr.FeelExprLexer import FeelExprLexer
 from bpmncwpverify.antlr.FeelExprListener import FeelExprListener
 from bpmncwpverify.antlr.FeelExprParser import FeelExprParser
-from bpmncwpverify.core.error import Error, ErrorException
+from bpmncwpverify.core.error import Error, ErrorException, ExpressionParseError
 from bpmncwpverify.core.feel_tree import (
     AddNode,
     AndNode,
@@ -34,7 +35,7 @@ from bpmncwpverify.core.feel_tree import (
     TripleNode,
     XOrNode,
 )
-from bpmncwpverify.core.state import State
+from bpmncwpverify.core.state import State, ThrowingErrorListener
 from bpmncwpverify.visitors.feel_typechecker_visitor import TypeCheckerVisitor
 
 
@@ -51,10 +52,17 @@ class Feel:
     @classmethod
     def parse(cls, text: str) -> "Feel":
         lexer = FeelExprLexer(InputStream(text))
+        lexer.removeErrorListeners()
+        lexer.addErrorListener(ThrowingErrorListener())
         stream = CommonTokenStream(lexer)
         parser = FeelExprParser(stream)
+        parser.removeErrorListeners()
+        parser.addErrorListener(ThrowingErrorListener())
 
-        tree = parser.compilation_unit()  # type: ignore
+        try:
+            tree = parser.compilation_unit()  # type: ignore
+        except ParseCancellationException as exc:
+            raise ErrorException(ExpressionParseError(str(exc))) from exc
 
         listener = cls._Listener()
         ParseTreeWalker().walk(listener, tree)

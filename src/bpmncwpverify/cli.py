@@ -16,6 +16,7 @@ from bpmncwpverify.core.cbmc import (
     CbmcVerificationReport,
     verify_with_cbmc,
 )
+from bpmncwpverify.core.checking import check_sources
 from bpmncwpverify.core.cwp import Cwp
 from bpmncwpverify.core.error import (
     Error,
@@ -45,23 +46,44 @@ logging.basicConfig(level=logging.INFO)
 _R = TypeVar("_R")
 
 
-def _get_argument_parser() -> "argparse.ArgumentParser":
+def _get_argument_parser(*, check_only: bool = False) -> "argparse.ArgumentParser":
     argument_parser = argparse.ArgumentParser(
-        description="Verify the BPMN as a safe substitution for the CWP given the state"
+        description=(
+            "Check state, CWP, and BPMN inputs for parse and type errors"
+            if check_only
+            else "Verify the BPMN as a safe substitution for the CWP given the state"
+        ),
+        epilog=(
+            "Without a state file, select models with --cwp and/or --bpmn."
+            if check_only
+            else None
+        ),
     )
 
     argument_parser.add_argument(
         "state_file",
+        nargs="?" if check_only else None,
         help="State definition text file (.txt or .mmd)",
     )
     argument_parser.add_argument(
         "cwp_file",
+        nargs="?" if check_only else None,
         help="CWP state machine file in XML or MMD",
     )
     argument_parser.add_argument(
         "bpmn_file",
+        nargs="?" if check_only else None,
         help="BPMN workflow file in XML",
     )
+    if check_only:
+        argument_parser.add_argument(
+            "--cwp", dest="cwp_option", metavar="FILE", help="CWP Mermaid file to check"
+        )
+        argument_parser.add_argument(
+            "--bpmn", dest="bpmn_option", metavar="FILE", help="BPMN XML file to check"
+        )
+        return argument_parser
+
     exclusive = argument_parser.add_mutually_exclusive_group()
     exclusive.add_argument(
         "--cloud",
@@ -290,3 +312,58 @@ def web_verify(
             )
         )
     )
+
+
+def check() -> int:
+    argument_parser = _get_argument_parser(check_only=True)
+    args = argument_parser.parse_args()
+
+    if args.cwp_option is not None:
+        if args.cwp_file is not None:
+            argument_parser.error("provide CWP either positionally or with --cwp")
+        args.cwp_file = args.cwp_option
+    if args.bpmn_option is not None:
+        if args.bpmn_file is not None:
+            argument_parser.error("provide BPMN either positionally or with --bpmn")
+        args.bpmn_file = args.bpmn_option
+
+    if all(path is None for path in (args.state_file, args.cwp_file, args.bpmn_file)):
+        argument_parser.error("provide at least one state, CWP, or BPMN file")
+
+    source_paths = {
+        "state": args.state_file,
+        "cwp": args.cwp_file,
+        "bpmn": args.bpmn_file,
+    }
+    sources: dict[str, str] = {}
+    for source, path in source_paths.items():
+        if path is None:
+            continue
+        result = read_file_as_string(path)
+        if not is_successful(result):
+            print(get_error_message(unsafe_perform_io(result.failure())))
+            return 1
+        sources[source] = unsafe_perform_io(result.unwrap())
+
+    diagnostics = check_sources(
+        state_source=sources.get("state"),
+        cwp_source=sources.get("cwp"),
+        bpmn_source=sources.get("bpmn"),
+    )
+    for diagnostic in diagnostics:
+        print(
+            f"{source_paths[diagnostic.source]}: "
+            f"{diagnostic.error_class}: \n\t{diagnostic.error_message}"
+        )
+
+    if diagnostics:
+        return 1
+    elif args.state_file is None:
+        print(
+            "No syntax errors found. "
+            "State-dependent checks skipped (no state file provided)."
+        )
+        return 0
+    else:
+        print("No errors found.")
+        return 0
