@@ -45,8 +45,15 @@ class Diagnostic:
     def from_error(cls, source: str, error: Error) -> "Diagnostic":
         error_class = error.__class__.__name__
         error_message = get_error_message(error)
+        location = error.location
 
-        return cls(source, error_class, error_message)
+        return cls(
+            source,
+            error_class,
+            error_message,
+            line=location.line if location else 0,
+            col=location.column if location else 0,
+        )
 
 
 def _check_cwp_feel_syntax(

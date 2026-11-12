@@ -1,15 +1,22 @@
 # TODO: create a "match" function on Failure(Error) and create standard error messaging.
 import builtins
 import re
+from dataclasses import dataclass
 from xml.etree.ElementTree import Element
 
 import requests
 from returns.maybe import Maybe, Nothing
 
 
+@dataclass(frozen=True)
+class SourceLocation:
+    line: int
+    column: int
+
+
 class Error:
     def __init__(self) -> None:
-        pass
+        self.location: SourceLocation | None = None
 
 
 class ErrorException(Exception):
