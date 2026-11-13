@@ -3,8 +3,14 @@ from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
 
 from bpmncwpverify.core.bpmn import Node, Process, SequenceFlow, Task
-from bpmncwpverify.core.error import Error, FlowExpressionError, get_error_message
+from bpmncwpverify.core.error import (
+    Error,
+    ErrorException,
+    FlowExpressionError,
+    get_error_message,
+)
 from bpmncwpverify.core.feel import Feel
+from bpmncwpverify.core.source_map import ExpressionSource
 from bpmncwpverify.core.state import State
 from bpmncwpverify.visitors.bpmnchecks.bpmnvalidate import validate_process
 
@@ -45,6 +51,7 @@ class ProcessBuilder:
         source_ref: str,
         target_ref: str,
         expression: str,
+        expression_source: ExpressionSource | None = None,
     ) -> Result["ProcessBuilder", Error]:
         flow = self._process[flow_id]
         source_node = self._process[source_ref]
@@ -55,21 +62,31 @@ class ProcessBuilder:
         assert isinstance(target_node, Node)
 
         if expression:
-            feel_expression = Feel.parse(expression)
+            try:
+                feel_expression = Feel.parse(expression)
+            except ErrorException as exc:
+                if expression_source is not None:
+                    expression_source.remap_error(exc.error)
+                raise
             type_result = feel_expression.type_check(self._state)
 
             if not_(is_successful)(type_result):
-                return Failure(
-                    FlowExpressionError(
-                        flow_id, expression, get_error_message(type_result.failure())
-                    )
+                inner = type_result.failure()
+                error = FlowExpressionError(
+                    flow_id, expression, get_error_message(inner)
                 )
+                error.location = inner.location
+                if expression_source is not None:
+                    expression_source.remap_error(error)
+                return Failure(error)
             if type_result.unwrap() != "bool":
-                return Failure(
-                    FlowExpressionError(
-                        flow_id, expression, "Flow expression must evaluate to a bool"
-                    )
+                error = FlowExpressionError(
+                    flow_id, expression, "Flow expression must evaluate to a bool"
                 )
+                error.location = feel_expression.ast.location
+                if expression_source is not None:
+                    expression_source.remap_error(error)
+                return Failure(error)
             flow.expression = feel_expression
 
         flow.source_node = source_node

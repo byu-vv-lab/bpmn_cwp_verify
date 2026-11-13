@@ -13,11 +13,14 @@ from bpmncwpverify.core.bpmn import (
 )
 from bpmncwpverify.core.error import Error
 from bpmncwpverify.core.frontends.processmethods import from_xml as process_from_xml
+from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
 from bpmncwpverify.core.state import State
 from bpmncwpverify.visitors.bpmn_graph_visitor import GraphVizVisitor
 
 
-def from_xml(root: Element, state: State) -> Result["Bpmn", Error]:
+def from_xml(
+    root: Element, state: State, sources: XmlSourceMap | None = None
+) -> Result["Bpmn", Error]:
     ##############
     # Build and add processes
     ##############
@@ -35,7 +38,7 @@ def from_xml(root: Element, state: State) -> Result["Bpmn", Error]:
         if process_element.attrib.get("processType", "Private") == "Public":
             continue
 
-        process = process_from_xml(process_element, participants, state)
+        process = process_from_xml(process_element, participants, state, sources)
         if not_(is_successful)(process):
             return cast(Result[Bpmn, Error], process)
         bpmn_builder = bpmn_builder.with_process(process.unwrap())

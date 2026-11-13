@@ -6,6 +6,7 @@ from antlr4.error.ErrorStrategy import ParseCancellationException
 from antlr4.tree.Tree import TerminalNode
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
+from returns.maybe import Some
 from returns.pipeline import is_successful
 from returns.result import Result
 
@@ -18,11 +19,14 @@ from bpmncwpverify.core.error import (
     Error,
     ErrorException,
     FileXmlParseError,
+    SourceLocation,
     get_error_message,
 )
 from bpmncwpverify.core.feel import Feel
 from bpmncwpverify.core.frontends.bpmnParser import from_xml
 from bpmncwpverify.core.frontends.cwpMermaidParser import CwpMermaidParser
+from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
+from bpmncwpverify.core.source_map import ExpressionSource, locate_parse_error
 from bpmncwpverify.core.state import State
 
 
@@ -32,8 +36,8 @@ class Diagnostic:
         source: str,
         error_class: str,
         error_message: str,
-        line: int = 0,
-        col: int = 0,
+        line: int | None = None,
+        col: int | None = None,
     ):
         self.source = source
         self.error_class = error_class
@@ -46,18 +50,24 @@ class Diagnostic:
         error_class = error.__class__.__name__
         error_message = get_error_message(error)
         location = error.location
-
+        # Older state errors retain ANTLR coordinates in Maybe fields.
+        if location is None:
+            line = getattr(error, "line", None)
+            column = getattr(error, "column", None)
+            if isinstance(line, Some) and isinstance(column, Some):
+                location = SourceLocation(line.unwrap(), column.unwrap() + 1)
         return cls(
             source,
             error_class,
             error_message,
-            line=location.line if location else 0,
-            col=location.column if location else 0,
+            line=location.line if location else None,
+            col=location.column if location else None,
         )
 
 
 def _check_cwp_feel_syntax(
     tree: CwpParser.DiagramContext,
+    source: str,
 ) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
 
@@ -70,28 +80,33 @@ def _check_cwp_feel_syntax(
             expression = CwpEdge.cleanup_expression(
                 cast(Any, node).getText()[1:].strip()
             )
+            start = symbol.start + 1
+            mapped = ExpressionSource.from_slice(
+                source, start, symbol.stop + 1
+            ).with_cleaned_text(expression)
             try:
                 Feel.parse(expression)
             except ErrorException as exc:
+                mapped.remap_error(exc.error)
                 diagnostics.append(Diagnostic.from_error("cwp", exc.error))
 
     ParseTreeWalker().walk(SyntaxListener(), tree)
     return diagnostics
 
 
-def _check_bpmn_feel_syntax(root: Element) -> list[Diagnostic]:
+def _check_bpmn_feel_syntax(root: Element, sources: XmlSourceMap) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     for process in root.findall("bpmn:process", BPMN_XML_NAMESPACE):
         if process.get("processType", "Private") == "Public":
             continue
 
         for element in process:
-            texts: list[str | None] = []
+            texts: list[ExpressionSource] = []
             if element.tag == f"{{{BPMN_XML_NAMESPACE['bpmn']}}}sequenceFlow":
-                texts.append(element.get("name"))
+                texts.append(sources.attribute(element, "name"))
                 condition = element.find("bpmn:conditionExpression", BPMN_XML_NAMESPACE)
                 if condition is not None:
-                    texts.append(condition.text)
+                    texts.append(sources.text(condition))
             else:
                 element_type = get_element_type(element.tag.partition("}")[2])
                 if is_successful(element_type) and issubclass(
@@ -103,13 +118,14 @@ def _check_bpmn_feel_syntax(root: Element) -> list[Diagnostic]:
                             "bpmn:documentation", BPMN_XML_NAMESPACE
                         )
                     if behavior is not None:
-                        texts.append(behavior.text)
+                        texts.append(sources.text(behavior))
 
-            for text in texts:
-                if text:
+            for mapped in texts:
+                if mapped.text:
                     try:
-                        Feel.parse(text)
+                        Feel.parse(mapped.text)
                     except ErrorException as exc:
+                        mapped.remap_error(exc.error)
                         diagnostics.append(Diagnostic.from_error("bpmn", exc.error))
 
     return diagnostics
@@ -138,10 +154,12 @@ def check_sources(
                 tree = CwpMermaidParser.parse_tree(cwp_source)
             except ParseCancellationException as exc:
                 source_errors.append(
-                    Diagnostic.from_error("cwp", CwpSyntaxError(str(exc)))
+                    Diagnostic.from_error(
+                        "cwp", locate_parse_error(CwpSyntaxError(str(exc)), exc)
+                    )
                 )
             else:
-                source_errors.extend(_check_cwp_feel_syntax(tree))
+                source_errors.extend(_check_cwp_feel_syntax(tree, cwp_source))
         else:
             result = CwpMermaidParser.from_mmd(cwp_source, cur_state)
             if not is_successful(result):
@@ -151,16 +169,21 @@ def check_sources(
         try:
             root = ElementTree.fromstring(bpmn_source)
         except (ParseError, DefusedXmlException) as exc:
-            source_errors.append(
-                Diagnostic.from_error("bpmn", FileXmlParseError(str(exc)))
-            )
+            error = FileXmlParseError(str(exc))
+            if isinstance(exc, ParseError):
+                line, column = exc.position
+                error.location = SourceLocation(line, column + 1)
+            source_errors.append(Diagnostic.from_error("bpmn", error))
         else:
+            sources = XmlSourceMap(bpmn_source, root)
             if cur_state is None:
-                source_errors.extend(_check_bpmn_feel_syntax(root))
+                source_errors.extend(_check_bpmn_feel_syntax(root, sources))
 
             else:
                 try:
-                    bpmn_result: Result[Bpmn, Error] = from_xml(root, cur_state)
+                    bpmn_result: Result[Bpmn, Error] = from_xml(
+                        root, cur_state, sources
+                    )
                 except ErrorException as exc:
                     source_errors.append(Diagnostic.from_error("bpmn", exc.error))
                 else:

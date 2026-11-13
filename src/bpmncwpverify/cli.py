@@ -351,8 +351,12 @@ def check() -> int:
         bpmn_source=sources.get("bpmn"),
     )
     for diagnostic in diagnostics:
+        path = source_paths[diagnostic.source]
+        position = ""
+        if diagnostic.line is not None and diagnostic.col is not None:
+            position = f":{diagnostic.line}:{diagnostic.col}"
         print(
-            f"{source_paths[diagnostic.source]}: "
+            f"{path}{position}: "
             f"{diagnostic.error_class}: \n\t{diagnostic.error_message}"
         )
 

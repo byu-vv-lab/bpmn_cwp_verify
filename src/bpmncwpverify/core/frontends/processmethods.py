@@ -13,8 +13,10 @@ from bpmncwpverify.core.bpmn import (
     Task,
     get_element_type,
 )
-from bpmncwpverify.core.error import Error
+from bpmncwpverify.core.error import Error, ErrorException
 from bpmncwpverify.core.feel import Feel
+from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
+from bpmncwpverify.core.source_map import ExpressionSource
 from bpmncwpverify.core.state import State
 
 
@@ -27,21 +29,32 @@ def get_process_name(id: str, parts: list[Element]) -> str:
 
 
 def parse_and_typecheck_optional_feel(
-    text: str | None, state: State
+    text: str | None, state: State, source: ExpressionSource | None = None
 ) -> Result[Feel | None, Error]:
     if not text:
         return Success(None)  # nothing to do
 
-    feel = Feel.parse(text)
+    try:
+        feel = Feel.parse(text)
+    except ErrorException as exc:
+        if source is not None:
+            source.remap_error(exc.error)
+        raise
     type_result = feel.type_check(state)
     if not is_successful(type_result):
-        return Failure(type_result.failure())
+        error = type_result.failure()
+        if source is not None:
+            source.remap_error(error)
+        return Failure(error)
 
     return Success(feel)
 
 
 def from_xml(
-    element: Element, participants: list[Element], state: State
+    element: Element,
+    participants: list[Element],
+    state: State,
+    sources: XmlSourceMap | None = None,
 ) -> Result["Process", Error]:
     id = element.attrib.get("id")
     if not id:
@@ -73,8 +86,16 @@ def from_xml(
             class_object.expression = parsed
 
         # behavior
+        behavior = sub_element.find("nullpromela_code", BPMN_XML_NAMESPACE)
+        if behavior is None:
+            behavior = sub_element.find("bpmn:documentation", BPMN_XML_NAMESPACE)
+        behavior_source = (
+            sources.text(behavior)
+            if sources is not None and behavior is not None
+            else None
+        )
         feel_result = parse_and_typecheck_optional_feel(
-            getattr(class_object, "behavior", None), state
+            getattr(class_object, "behavior", None), state, behavior_source
         )
         if not is_successful(feel_result):
             return Failure(feel_result.failure())
@@ -96,6 +117,7 @@ def from_xml(
             seq_flow.attrib["sourceRef"],
             seq_flow.attrib["targetRef"],
             seq_flow.attrib.get("name", ""),
+            sources.attribute(seq_flow, "name") if sources is not None else None,
         )
         if is_successful(result_builder):
             builder = result_builder.unwrap()

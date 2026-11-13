@@ -40,6 +40,7 @@ from bpmncwpverify.core.feel_tree import (
     TripleNode,
     XOrNode,
 )
+from bpmncwpverify.core.source_map import locate_parse_error
 from bpmncwpverify.core.state import State, ThrowingErrorListener
 from bpmncwpverify.visitors.feel_typechecker_visitor import TypeCheckerVisitor
 
@@ -67,7 +68,9 @@ class Feel:
         try:
             tree = parser.compilation_unit()  # type: ignore
         except ParseCancellationException as exc:
-            raise ErrorException(ExpressionParseError(str(exc))) from exc
+            raise ErrorException(
+                locate_parse_error(ExpressionParseError(str(exc)), exc)
+            ) from exc
 
         listener = cls._Listener()
         ParseTreeWalker().walk(listener, tree)

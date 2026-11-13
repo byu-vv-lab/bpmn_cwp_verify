@@ -23,6 +23,7 @@ from bpmncwpverify.core.error import (
     Error,
     ExpressionParseError,
     NotInitializedError,
+    SourceLocation,
     StartExpressionDisallowedAssignemntError,
     StateAntlrWalkerError,
     StateArraySizeError,
@@ -32,6 +33,7 @@ from bpmncwpverify.core.error import (
     UnassignedConstError,
     UnassignedVariableError,
 )
+from bpmncwpverify.core.source_map import locate_parse_error
 
 
 class HasText(Protocol):
@@ -146,7 +148,9 @@ class ThrowingErrorListener(ErrorListener):  # type: ignore[misc]
             e (Exception): Exception associated with error
         """
         msg = f"line {line}:{column} {msg}"
-        raise ParseCancellationException(msg)
+        exception = ParseCancellationException(msg)
+        setattr(exception, "location", SourceLocation(line, column + 1))
+        raise exception
 
 
 def _get_parser(file_contents: str) -> Result[StateParser, Error]:
@@ -187,12 +191,14 @@ def _get_mmd_parser(file_contents: str) -> Result[StateMmdParser, Error]:
 def _parse_mmd_state(
     parser: StateMmdParser,
 ) -> Result[StateMmdParser.StateFileContext, Error]:
-    return safe(parser.stateFile)().alt(lambda exc: StateSyntaxError(str(exc)))
+    return safe(parser.stateFile)().alt(
+        lambda exc: locate_parse_error(StateSyntaxError(str(exc)), exc)
+    )
 
 
 def _parse_state(parser: StateParser) -> Result[StateParser.StateFileContext, Error]:
     result: Result[StateParser.StateFileContext, Error] = safe(parser.stateFile)().alt(
-        lambda exc: StateSyntaxError(str(exc))
+        lambda exc: locate_parse_error(StateSyntaxError(str(exc)), exc)
     )
     return result
 
