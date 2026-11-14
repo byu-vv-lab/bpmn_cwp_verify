@@ -63,7 +63,7 @@ def element_tree_from_string(input: str) -> IOResult[Element, Error]:
         return cast(Element, ElementTree.fromstring(input))  # pyright: ignore[reportUnknownMemberType, reportUnnecessaryCast]
 
     def _exception_to_xml_parsing_error(exc: Exception) -> Error:
-        return FileXmlParseError(str(exc))
+        return FileXmlParseError.from_exception(exc)
 
     return (impure_safe(_element_tree_from_string)(input)).alt(
         lambda exc: _exception_to_xml_parsing_error(exc)

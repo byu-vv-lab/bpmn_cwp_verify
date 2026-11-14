@@ -6,7 +6,6 @@ from antlr4.error.ErrorStrategy import ParseCancellationException
 from antlr4.tree.Tree import TerminalNode
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
-from returns.maybe import Some
 from returns.pipeline import is_successful
 from returns.result import Result
 
@@ -19,7 +18,7 @@ from bpmncwpverify.core.error import (
     Error,
     ErrorException,
     FileXmlParseError,
-    SourceLocation,
+    get_error_location,
     get_error_message,
 )
 from bpmncwpverify.core.feel import Feel
@@ -49,13 +48,7 @@ class Diagnostic:
     def from_error(cls, source: str, error: Error) -> "Diagnostic":
         error_class = error.__class__.__name__
         error_message = get_error_message(error)
-        location = error.location
-        # Older state errors retain ANTLR coordinates in Maybe fields.
-        if location is None:
-            line = getattr(error, "line", None)
-            column = getattr(error, "column", None)
-            if isinstance(line, Some) and isinstance(column, Some):
-                location = SourceLocation(line.unwrap(), column.unwrap() + 1)
+        location = get_error_location(error)
         return cls(
             source,
             error_class,
@@ -169,10 +162,7 @@ def check_sources(
         try:
             root = ElementTree.fromstring(bpmn_source)
         except (ParseError, DefusedXmlException) as exc:
-            error = FileXmlParseError(str(exc))
-            if isinstance(exc, ParseError):
-                line, column = exc.position
-                error.location = SourceLocation(line, column + 1)
+            error = FileXmlParseError.from_exception(exc)
             source_errors.append(Diagnostic.from_error("bpmn", error))
         else:
             sources = XmlSourceMap(bpmn_source, root)

@@ -147,7 +147,7 @@ class ThrowingErrorListener(ErrorListener):  # type: ignore[misc]
             msg (str): Error message passed along by the recognizer
             e (Exception): Exception associated with error
         """
-        msg = f"line {line}:{column} {msg}"
+        msg = f"line {line}:{column + 1} {msg}"
         exception = ParseCancellationException(msg)
         setattr(exception, "location", SourceLocation(line, column + 1))
         raise exception

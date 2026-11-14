@@ -2,10 +2,10 @@
 import builtins
 import re
 from dataclasses import dataclass
-from xml.etree.ElementTree import Element
+from xml.etree.ElementTree import Element, ParseError
 
 import requests
-from returns.maybe import Maybe, Nothing
+from returns.maybe import Maybe, Some
 
 
 @dataclass(frozen=True)
@@ -17,6 +17,39 @@ class SourceLocation:
 class Error:
     def __init__(self) -> None:
         self.location: SourceLocation | None = None
+
+
+def _declaration_location(
+    line: Maybe[int] | None, column: Maybe[int] | None
+) -> SourceLocation | None:
+    if isinstance(line, Some) and isinstance(column, Some):
+        return SourceLocation(line.unwrap(), column.unwrap() + 1)
+    return None
+
+
+def get_error_location(error: Error) -> SourceLocation | None:
+    if error.location is not None:
+        return error.location
+    return _declaration_location(
+        getattr(error, "line", None), getattr(error, "column", None)
+    )
+
+
+def _format_parse_message(message: str, location: SourceLocation | None) -> str:
+    if location is None:
+        return message
+    message = re.sub(
+        r"\Aline \d+:\d+(?=\s|$)",
+        f"line {location.line}:{location.column}",
+        message,
+        count=1,
+    )
+    return re.sub(
+        r": line \d+, column \d+\Z",
+        f": line {location.line}, column {location.column}",
+        message,
+        count=1,
+    )
 
 
 class ErrorException(Exception):
@@ -478,6 +511,14 @@ class FileXmlParseError(Error):
         super().__init__()
         self.msg = msg
 
+    @classmethod
+    def from_exception(cls, exception: Exception) -> "FileXmlParseError":
+        error = cls(str(exception))
+        if isinstance(exception, ParseError):
+            line, column = exception.position
+            error.location = SourceLocation(line, column + 1)
+        return error
+
 
 class FlowExpressionError(Error):
     __slots__ = ["flow_id", "expression", "exception_str"]
@@ -652,11 +693,7 @@ class StateArraySizeError(Error):
         self.actual_size = actual_size
 
     def __str__(self) -> str:
-        return (
-            f"StateArraySizeError: Array '{self.id}' has size {self.actual_size}, "
-            f"but expected size is {self.expected_size}. "
-            f"Location: line {self.line}, column {self.column}."
-        )
+        return get_error_message(self)
 
 
 class CwpSyntaxError(Error):
@@ -907,7 +944,7 @@ def get_error_message(error: Error) -> str:
         case ExpressionNegatorError(type=type):
             return f"EXPR ERROR: sometiong of type '{type}' cannot be used with a mathmatical negator"
         case ExpressionParseError(exception_str=exception_str):
-            return f"Error while parsing expression: {exception_str}"
+            return f"Error while parsing expression: {_format_parse_message(exception_str, error.location)}"
         case StartExpressionDisallowedAssignemntError(exception_str=exception_str):
             return f"Error while parsing start edge expression: variable {exception_str} assigned to invalid value"
         case UnassignedVariableError(variable_name=variable_name):
@@ -937,7 +974,7 @@ def get_error_message(error: Error) -> str:
         case FileWriteFileError(msg=msg):
             return f"FILE ERROR: '{msg}'"
         case FileXmlParseError(msg=msg):
-            return f"FILE ERROR: '{msg}'"
+            return f"FILE ERROR: '{_format_parse_message(msg, error.location)}'"
         case FlowExpressionError(
             flow_id=flow_id, expression=expression, exception_str=exception_str
         ):
@@ -1000,31 +1037,34 @@ def get_error_message(error: Error) -> str:
             return "\n".join(errors)
         case StateAntlrWalkerError(msg=msg):
             return f"STATE ERROR: {msg}"
-        case StateInitNotInValues(id=id, line=line, column=column, values=values):
+        case StateInitNotInValues(id=id, values=values):
             location: str = " "
-            if line != Nothing and column != Nothing:
-                location = f" at line {line.unwrap()}:{column.unwrap()} "
+            source_location = get_error_location(error)
+            if source_location is not None:
+                location = f" at line {source_location.line}:{source_location.column} "
             return f"STATE ERROR: init value '{id}'{location}not in allowed values {sorted(values)}"
         case StateMultipleDefinitionError(
             id=id,
-            line=line,
-            column=column,
             prev_line=prev_line,
             prev_column=prev_column,
         ):
             location_first: str = ""
-            if line != Nothing and column != Nothing:
-                location_first = f" at line {line.unwrap()}:{column.unwrap()}"
+            source_location = get_error_location(error)
+            if source_location is not None:
+                location_first = (
+                    f" at line {source_location.line}:{source_location.column}"
+                )
 
             location_second: str = ""
-            if prev_line != Nothing and prev_column != Nothing:
-                location_second = f", previously defined at line {prev_line.unwrap()}:{prev_column.unwrap()}"
+            previous_location = _declaration_location(prev_line, prev_column)
+            if previous_location is not None:
+                location_second = f", previously defined at line {previous_location.line}:{previous_location.column}"
 
             return f"STATE ERROR: multiple definition of '{id}'{location_first}{location_second}"
         case CwpSyntaxError(msg=msg):
-            return f"CWP SYNTAX ERROR: {msg}"
+            return f"CWP SYNTAX ERROR: {_format_parse_message(msg, error.location)}"
         case StateSyntaxError(msg=msg):
-            return f"STATE SYNTAX ERROR: {msg}"
+            return f"STATE SYNTAX ERROR: {_format_parse_message(msg, error.location)}"
         case PromelaUnsupportedExpressionError(element_id=element_id, reason=reason):
             return f"PROMELA ERROR: unsupported condition (id: {element_id}): {reason}"
         case CbmcUnsupportedElementError(
@@ -1090,15 +1130,19 @@ def get_error_message(error: Error) -> str:
             return f"TYPING ERROR: {reason}"
         case StateArraySizeError(
             id=id,
-            line=line,
-            column=column,
             expected_size=expected_size,
             actual_size=actual_size,
         ):
+            source_location = get_error_location(error)
+            location = (
+                f" at line {source_location.line}:{source_location.column}"
+                if source_location is not None
+                else ""
+            )
             if expected_size < 1:
-                return f"STATE ARRAY SIZE ERROR: array '{id}' at line {line.unwrap()}:{column.unwrap()}. Array size must be greater than 0."
+                return f"STATE ARRAY SIZE ERROR: array '{id}'{location}. Array size must be greater than 0."
             else:
-                return f"STATE ARRAY SIZE ERROR: array '{id}' at line {line.unwrap()}:{column.unwrap()} has size {actual_size}, expected size {expected_size}"
+                return f"STATE ARRAY SIZE ERROR: array '{id}'{location} has size {actual_size}, expected size {expected_size}"
         case _:
             raise builtins.NotImplementedError(
                 f"Error message not implemented for error type: {error.__class__.__name__}"
