@@ -72,6 +72,27 @@ Since AWS root users are not allowed to assume roles, you will also need to crea
 
 Once this has been done, the ARN for that role (in the format `arn:aws:iam::YOUR_AWS_CONSOLE_ID:role/DeveloperVvlab`) must be added as an allowed user in the VV Lab account.
 
+The Vvlab account's role should have a trust policy like the following:
+```
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Principal": {
+                "AWS": "arn:aws:iam::YOUR_AWS_CONSOLE_ID:role/DeveloperVvlab"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+                "StringEquals": {
+                    "sts:ExternalId": "VVLAB_EXTERNAL_ID"
+                }
+            }
+        }
+    ]
+}
+```
+
 To allow for deployments from the CLI as described in [docs/deployments.md](docs/deployments.md), create a profile for the newly created user that will automatically assume the `DeveloperVvlab` role in your account and from there the `DeveloperLambdaAPIRole` role on the VV Lab AWS account by adding the following to your AWS CLI config (found at `~/.aws/config`):
 
 ```
@@ -85,19 +106,18 @@ source_profile = vvlab
 external_id = VVLAB_EXTERNAL_ID
 ```
 
+## Deployments
+
+See [docs/deployments.md](docs/deployments.md) for instructions on how to deploy this project as an AWS Lambda and use it in production.
+
+If you need to deploy in other environments or need more deployment guidance, please open an issue or contribute your experience to the documentation.
+
 ### Mermaid File Upload and Live Rendering
   * Users can upload a .mmd file from the main page (mainPage.html) to see live rendering of Mermaid diagrams
   * When a CWP file with .mmd extension is uploaded, the interface automatically shows a textarea for Mermaid source code and displays a real-time preview
   * The Mermaid rendering updates as users type with a 500ms delay for performance
   * This feature allows users to visualize their CWP models in real-time without needing to submit the form
   * You can also see the frontend yourself using the "go live" button in the bottom right of vs code while on the mainpage.html file
-
-
-## Deployments
-
-See [docs/deployments.md](docs/deployments.md) for instructions on how to deploy this project as an AWS Lambda and use it in production.
-
-If you need to deploy in other environments or need more deployment guidance, please open an issue or contribute your experience to the documentation.
 
 ## TODO
 
