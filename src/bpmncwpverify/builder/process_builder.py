@@ -4,6 +4,8 @@ from returns.result import Failure, Result, Success
 
 from bpmncwpverify.core.bpmn import Node, Process, SequenceFlow, Task
 from bpmncwpverify.core.error import (
+    BpmnFlowTypeError,
+    BpmnStructureError,
     Error,
     ErrorException,
     FlowExpressionError,
@@ -32,14 +34,22 @@ class ProcessBuilder:
         for bpmn_object in all_items.values():
             if isinstance(bpmn_object, Task.BoundaryEvent):
                 parent_id = bpmn_object.parent_task
-                assert parent_id in all_items, (
-                    f"Boundary event '{bpmn_object.id}' references a missing parent task ID: {parent_id}"
-                )
+                if parent_id not in all_items:
+                    raise ErrorException(
+                        BpmnStructureError(
+                            bpmn_object.id,
+                            f"Boundary event references a missing parent task ID: {parent_id}",
+                        )
+                    )
 
                 parent_task = all_items[parent_id]
-                assert isinstance(parent_task, Task), (
-                    f"Boundary event '{bpmn_object.id}' is attached to non-Task object: {type(parent_task).__name__}"
-                )
+                if not isinstance(parent_task, Task):
+                    raise ErrorException(
+                        BpmnStructureError(
+                            bpmn_object.id,
+                            f"Boundary event is attached to non-Task object: {type(parent_task).__name__}",
+                        )
+                    )
 
                 parent_task.add_boundary_event(bpmn_object)
 
@@ -57,9 +67,12 @@ class ProcessBuilder:
         source_node = self._process[source_ref]
         target_node = self._process[target_ref]
 
-        assert isinstance(flow, SequenceFlow)
-        assert isinstance(source_node, Node)
-        assert isinstance(target_node, Node)
+        if (
+            not isinstance(flow, SequenceFlow)
+            or not isinstance(source_node, Node)
+            or not isinstance(target_node, Node)
+        ):
+            return Failure(BpmnFlowTypeError(flow_id))
 
         if expression:
             try:

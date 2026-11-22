@@ -13,7 +13,11 @@ from bpmncwpverify.core.bpmn import (
     Task,
     get_element_type,
 )
-from bpmncwpverify.core.error import Error, ErrorException
+from bpmncwpverify.core.error import (
+    BpmnStructureError,
+    Error,
+    ErrorException,
+)
 from bpmncwpverify.core.feel import Feel
 from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
 from bpmncwpverify.core.source_map import ExpressionSource
@@ -39,7 +43,7 @@ def parse_and_typecheck_optional_feel(
     except ErrorException as exc:
         if source is not None:
             source.remap_error(exc.error)
-        raise
+        return Failure(exc.error)
     type_result = feel.type_check(state)
     if not is_successful(type_result):
         error = type_result.failure()
@@ -58,7 +62,9 @@ def from_xml(
 ) -> Result["Process", Error]:
     id = element.attrib.get("id")
     if not id:
-        raise Exception("Id cannot be None")
+        return Failure(
+            BpmnStructureError("<process>", "Missing required 'id' attribute")
+        )
 
     name: str = get_process_name(id, participants)
 
@@ -112,6 +118,16 @@ def from_xml(
         builder = builder.with_element(class_object)
 
     for seq_flow in element.findall("bpmn:sequenceFlow", BPMN_XML_NAMESPACE):
+        for attribute in ("sourceRef", "targetRef"):
+            if not seq_flow.get(attribute):
+                error = BpmnStructureError(
+                    seq_flow.attrib["id"],
+                    f"Missing required '{attribute}' attribute",
+                )
+                if sources is not None:
+                    error.location = sources.location(seq_flow)
+                return Failure(error)
+
         result_builder: Result[ProcessBuilder, Error] = builder.with_process_flow(
             seq_flow.attrib["id"],
             seq_flow.attrib["sourceRef"],

@@ -9,6 +9,7 @@ from returns.result import Failure, Success
 from bpmncwpverify.core.error import ErrorException
 from bpmncwpverify.core.frontends.cwpMermaidParser import CwpMermaidParser
 from bpmncwpverify.core.state import State
+from bpmncwpverify.core.typechecking import BOOL
 
 
 class TestCwpMermaidParserBuilderListenerStates:
@@ -131,7 +132,7 @@ class TestCwpMermaidParserBuilderListenerEdges:
             "bpmncwpverify.core.frontends.cwpMermaidParser.CwpEdge.build_ast",
             return_value=mock_ast,
         )
-        mock_result = mocker.Mock()
+        mock_result = Success(BOOL)
         mock_ast.type_check.return_value = mock_result
         mocker.patch(
             "bpmncwpverify.core.frontends.cwpMermaidParser.is_successful",

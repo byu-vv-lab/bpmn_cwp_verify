@@ -4,7 +4,12 @@ import re
 from xml.etree.ElementTree import Element
 from xml.parsers import expat
 
-from bpmncwpverify.core.source_map import ExpressionSource, character_offset
+from bpmncwpverify.core.error import SourceLocation
+from bpmncwpverify.core.source_map import (
+    ExpressionSource,
+    character_offset,
+    location_at,
+)
 
 _ATTRIBUTE = re.compile(r"([^\s=<>/]+)\s*=\s*(['\"])(.*?)\2", re.DOTALL)
 
@@ -119,6 +124,9 @@ class XmlSourceMap:
             else:
                 cursor += 1
         return tuple(offsets) + (start + len(raw),)
+
+    def location(self, element: Element) -> SourceLocation:
+        return location_at(self.source, self._starts[element])
 
     def text(self, element: Element) -> ExpressionSource:
         return self._text.get(element) or self._fallback(element, element.text or "")

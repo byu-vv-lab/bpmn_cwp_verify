@@ -14,6 +14,7 @@ from bpmncwpverify.antlr.CwpParser import CwpParser
 from bpmncwpverify.core.bpmn import BPMN_XML_NAMESPACE, Bpmn, Task, get_element_type
 from bpmncwpverify.core.cwp import CwpEdge
 from bpmncwpverify.core.error import (
+    BpmnStructureError,
     CwpSyntaxError,
     Error,
     ErrorException,
@@ -96,10 +97,12 @@ def _check_bpmn_feel_syntax(root: Element, sources: XmlSourceMap) -> list[Diagno
         for element in process:
             texts: list[ExpressionSource] = []
             if element.tag == f"{{{BPMN_XML_NAMESPACE['bpmn']}}}sequenceFlow":
-                texts.append(sources.attribute(element, "name"))
-                condition = element.find("bpmn:conditionExpression", BPMN_XML_NAMESPACE)
-                if condition is not None:
-                    texts.append(sources.text(condition))
+                try:
+                    mapped = sources.attribute(element, "name")
+                except ErrorException as exc:
+                    diagnostics.append(Diagnostic.from_error("bpmn", exc.error))
+                    continue
+                texts.append(mapped)
             else:
                 element_type = get_element_type(element.tag.partition("}")[2])
                 if is_successful(element_type) and issubclass(
@@ -166,6 +169,14 @@ def check_sources(
             source_errors.append(Diagnostic.from_error("bpmn", error))
         else:
             sources = XmlSourceMap(bpmn_source, root)
+            if root.tag != f"{{{BPMN_XML_NAMESPACE['bpmn']}}}definitions":
+                root_error = BpmnStructureError(
+                    root.tag, "Expected a BPMN definitions root element"
+                )
+                root_error.location = sources.location(root)
+                source_errors.append(Diagnostic.from_error("bpmn", root_error))
+                return source_errors
+
             if cur_state is None:
                 source_errors.extend(_check_bpmn_feel_syntax(root, sources))
 

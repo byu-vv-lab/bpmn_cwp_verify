@@ -3,7 +3,7 @@ from xml.etree.ElementTree import Element
 
 from returns.functions import not_
 from returns.pipeline import is_successful
-from returns.result import Result
+from returns.result import Failure, Result
 
 from bpmncwpverify.builder.bpmn_builder import BpmnBuilder
 from bpmncwpverify.core.bpmn import (
@@ -11,7 +11,7 @@ from bpmncwpverify.core.bpmn import (
     Bpmn,
     MessageFlow,
 )
-from bpmncwpverify.core.error import Error
+from bpmncwpverify.core.error import BpmnStructureError, Error
 from bpmncwpverify.core.frontends.processmethods import from_xml as process_from_xml
 from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
 from bpmncwpverify.core.state import State
@@ -21,6 +21,11 @@ from bpmncwpverify.visitors.bpmn_graph_visitor import GraphVizVisitor
 def from_xml(
     root: Element, state: State, sources: XmlSourceMap | None = None
 ) -> Result["Bpmn", Error]:
+    if root.tag != f"{{{BPMN_XML_NAMESPACE['bpmn']}}}definitions":
+        return Failure(
+            BpmnStructureError(root.tag, "Expected a BPMN definitions root element")
+        )
+
     ##############
     # Build and add processes
     ##############

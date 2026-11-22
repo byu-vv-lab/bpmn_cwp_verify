@@ -11,10 +11,16 @@ from bpmncwpverify.antlr.CwpListener import CwpListener
 from bpmncwpverify.antlr.CwpParser import CwpParser
 from bpmncwpverify.builder.cwp_builder import CwpBuilder
 from bpmncwpverify.core.cwp import Cwp, CwpEdge, CwpState
-from bpmncwpverify.core.error import CwpSyntaxError, Error, ErrorException
+from bpmncwpverify.core.error import (
+    CwpSyntaxError,
+    Error,
+    ErrorException,
+    FlowExpressionError,
+)
 from bpmncwpverify.core.feel import Feel
 from bpmncwpverify.core.source_map import ExpressionSource, locate_parse_error
 from bpmncwpverify.core.state import State, ThrowingErrorListener
+from bpmncwpverify.core.typechecking import BOOL
 
 
 class CwpMermaidParser:
@@ -111,6 +117,20 @@ class CwpMermaidParser:
                 result = edge.expression.type_check(self.state)
                 if not_(is_successful)(result):
                     error = result.failure()
+                    if mapped is not None:
+                        mapped.remap_error(error)
+                    raise ErrorException(error)
+
+                if result.unwrap() != BOOL:
+                    expression = CwpEdge.cleanup_expression(
+                        self._extract_expr_text(expr_clause_node.getText())
+                    )
+                    error = FlowExpressionError(
+                        edge.id,
+                        expression,
+                        "Transition guard must evaluate to a bool",
+                    )
+                    error.location = edge.expression.ast.location
                     if mapped is not None:
                         mapped.remap_error(error)
                     raise ErrorException(error)

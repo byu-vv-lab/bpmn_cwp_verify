@@ -10,9 +10,11 @@ from bpmncwpverify.core.error import (
     CwpNoStartStateError,
     Error,
     ErrorException,
+    FlowExpressionError,
 )
 from bpmncwpverify.core.expr import ExpressionListener
 from bpmncwpverify.core.state import State
+from bpmncwpverify.core.typechecking import BOOL
 from bpmncwpverify.visitors.cwp_connectivity_visitor import CwpConnectivityVisitor
 
 
@@ -125,6 +127,12 @@ class CwpBuilder:
         result = edge.expression.type_check(state)
         if not_(is_successful)(result):
             raise ErrorException(result.failure())
+        if result.unwrap() != BOOL:
+            error = FlowExpressionError(
+                edge.id, expr, "Transition guard must evaluate to a bool"
+            )
+            error.location = edge.expression.ast.location
+            raise ErrorException(error)
 
     def _find_start_state(self) -> None:
         if self._pending_start_edge is None:

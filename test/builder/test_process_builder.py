@@ -4,6 +4,7 @@ from returns.result import Success
 
 from bpmncwpverify.builder.process_builder import ProcessBuilder
 from bpmncwpverify.core.bpmn import Node, SequenceFlow, Task
+from bpmncwpverify.core.error import ErrorException, get_error_message
 from bpmncwpverify.core.state import State
 
 
@@ -150,12 +151,12 @@ def test_with_boundary_events_no_parent_task(get_pb_task_boundevent):
     pb._process.all_items.return_value = all_items_data
     pb._process.all_items.get.side_effect = lambda x: all_items_data.get(x)
 
-    with pytest.raises(AssertionError) as exc_info:
+    with pytest.raises(ErrorException) as exc_info:
         pb.with_boundary_events()
 
     assert (
-        exc_info.value.args[0]
-        == "Boundary event 'boundary_event_id' references a missing parent task ID: task_id"
+        get_error_message(exc_info.value.error)
+        == "BPMN ERROR at node: boundary_event_id. Boundary event references a missing parent task ID: task_id"
     )
 
 
@@ -171,10 +172,10 @@ def test_with_boundary_events_parent_not_task(get_pb_task_boundevent, mocker):
     pb._process.all_items.return_value = all_items_data
     pb._process.all_items.get.side_effect = lambda x: all_items_data.get(x)
 
-    with pytest.raises(AssertionError) as exc_info:
+    with pytest.raises(ErrorException) as exc_info:
         pb.with_boundary_events()
 
     assert (
-        exc_info.value.args[0]
-        == "Boundary event 'boundary_event_id' is attached to non-Task object: MyClass"
+        get_error_message(exc_info.value.error)
+        == "BPMN ERROR at node: boundary_event_id. Boundary event is attached to non-Task object: MyClass"
     )
