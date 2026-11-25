@@ -29,6 +29,7 @@ from bpmncwpverify.core.error import (
 from bpmncwpverify.core.frontends import bpmnParser
 from bpmncwpverify.core.frontends.cwpMermaidParser import CwpMermaidParser
 from bpmncwpverify.core.frontends.cwpXmlParser import CwpXmlParser
+from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
 from bpmncwpverify.core.spin import (
     SpinVerificationReport,
     verify_with_spin,
@@ -140,9 +141,11 @@ def _verify_cwp_with_state(
     return IOResult.from_result(CwpXmlParser.from_xml(cwp_parsed, state))
 
 
-def _verify_bpmn_with_state(bpmn_xml: Element, state: State) -> IOResult[Bpmn, Error]:
+def _verify_bpmn_with_state(
+    bpmn_xml: Element, state: State, sources: XmlSourceMap | None = None
+) -> IOResult[Bpmn, Error]:
     logging.info("    Verifying BPMN against state")
-    return IOResult.from_result(bpmnParser.from_xml(bpmn_xml, state))
+    return IOResult.from_result(bpmnParser.from_xml(bpmn_xml, state, sources))
 
 
 def _verify_inputs(
@@ -150,11 +153,12 @@ def _verify_inputs(
     cwp_parsed: Element | str,
     bpmn_xml: Element,
     verify_fn: Callable[[State, Cwp, Bpmn], IOResult[_R, Error]],
+    bpmn_sources: XmlSourceMap | None = None,
 ) -> IOResult[_R, Error]:
     logging.info("Verifying state and comparing against CWP and BPMN files 0/3")
     return IOResult.from_result(_verify_state(state_str)).bind(  # pyright: ignore[reportUnknownMemberType]
         lambda state: _verify_cwp_with_state(cwp_parsed, state).bind(  # pyright: ignore[reportUnknownMemberType]
-            lambda cwp: _verify_bpmn_with_state(bpmn_xml, state).bind(  # pyright: ignore[reportUnknownMemberType]
+            lambda cwp: _verify_bpmn_with_state(bpmn_xml, state, bpmn_sources).bind(  # pyright: ignore[reportUnknownMemberType]
                 lambda bpmn: verify_fn(state, cwp, bpmn)
             )
         )
@@ -239,7 +243,11 @@ def _verify_with_cbmc_from_files(
         lambda state, cwp_str, bpmn_str: _parse_cwp_file(cwp_str).bind(  # pyright: ignore[reportUnknownMemberType]
             lambda cwp_parsed: _element_tree_from_string(bpmn_str, "BPMN").bind(  # pyright: ignore[reportUnknownMemberType]
                 lambda bpmn_xml: _verify_inputs(
-                    state, cwp_parsed, bpmn_xml, _log_and_verify_with_cbmc
+                    state,
+                    cwp_parsed,
+                    bpmn_xml,
+                    _log_and_verify_with_cbmc,
+                    bpmn_sources=XmlSourceMap(bpmn_str, bpmn_xml),
                 )
             )
         ),
@@ -308,7 +316,11 @@ def web_verify(
     return _parse_cwp_file(cwp_str).bind(  # pyright: ignore[reportUnknownMemberType]
         lambda cwp_parsed: _element_tree_from_string(bpmn_str, "BPMN").bind(  # pyright: ignore[reportUnknownMemberType]
             lambda bpmn_xml: _verify_inputs(
-                state, cwp_parsed, bpmn_xml, _log_and_verify_with_spin
+                state,
+                cwp_parsed,
+                bpmn_xml,
+                _log_and_verify_with_spin,
+                bpmn_sources=XmlSourceMap(bpmn_str, bpmn_xml),
             )
         )
     )
