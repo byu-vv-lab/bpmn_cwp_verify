@@ -2,7 +2,9 @@ from returns.result import Result
 
 from bpmncwpverify.core.bpmn import Bpmn, MessageFlow, Node, Process
 from bpmncwpverify.core.error import (
+    BpmnStructureError,
     Error,
+    ErrorException,
 )
 from bpmncwpverify.visitors.bpmnchecks.bpmnvalidate import validate_bpmn
 
@@ -24,15 +26,28 @@ class BpmnBuilder:
     def with_message(
         self, message: MessageFlow, source_ref: str, target_ref: str
     ) -> "BpmnBuilder":
+        try:
+            from_node, to_node = (
+                self._bpmn.get_element_from_id_mapping(source_ref),
+                self._bpmn.get_element_from_id_mapping(target_ref),
+            )
+        except KeyError as exc:
+            raise ErrorException(
+                BpmnStructureError(
+                    message.id,
+                    f"Message flow references an unknown element ID: {exc.args[0]}",
+                )
+            ) from exc
+
+        if not isinstance(from_node, Node) or not isinstance(to_node, Node):
+            raise ErrorException(
+                BpmnStructureError(
+                    message.id, "Message flow endpoints must reference BPMN nodes"
+                )
+            )
+
         self._bpmn.add_inter_process_msg(message)
         self._bpmn.store_element(message)
-
-        from_node, to_node = (
-            self._bpmn.get_element_from_id_mapping(source_ref),
-            self._bpmn.get_element_from_id_mapping(target_ref),
-        )
-
-        assert isinstance(from_node, Node) and isinstance(to_node, Node)
 
         message.target_node, message.source_node = to_node, from_node
         from_node.add_out_msg(message)

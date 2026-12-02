@@ -11,7 +11,7 @@ from bpmncwpverify.core.bpmn import (
     Bpmn,
     MessageFlow,
 )
-from bpmncwpverify.core.error import BpmnStructureError, Error
+from bpmncwpverify.core.error import BpmnStructureError, Error, ErrorException
 from bpmncwpverify.core.frontends.processmethods import from_xml as process_from_xml
 from bpmncwpverify.core.frontends.xml_source_map import XmlSourceMap
 from bpmncwpverify.core.state import State
@@ -60,11 +60,22 @@ def from_xml(
                 msg_flow.get("targetRef"),
             )
 
-            message = MessageFlow.from_xml(msg_flow)
-
-            assert source_ref and target_ref
-
-            bpmn_builder = bpmn_builder.with_message(message, source_ref, target_ref)
+            try:
+                message = MessageFlow.from_xml(msg_flow)
+                if not source_ref or not target_ref:
+                    attribute = "sourceRef" if not source_ref else "targetRef"
+                    raise ErrorException(
+                        BpmnStructureError(
+                            message.id, f"Missing required '{attribute}' attribute"
+                        )
+                    )
+                bpmn_builder = bpmn_builder.with_message(
+                    message, source_ref, target_ref
+                )
+            except ErrorException as exc:
+                if sources is not None:
+                    exc.error.location = sources.location(msg_flow)
+                return Failure(exc.error)
 
     return bpmn_builder.build()
 
