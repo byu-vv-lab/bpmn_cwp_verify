@@ -24,11 +24,32 @@ The following assume the terminal is in the root directory of the package.
   1. Enable `pre-commit`: `pre-commit install`
       * `pre-commit run --all-files` will force the check on all files otherwise it will only check the files in the index (i.e., those that are part if the commit)
 
-  To uninstall the package, `pip uninstall bpmn_cwp_verify`. To deactivate the virtual environment: `deactivate`. The entry point for the CLI is `verify`.
+  To uninstall the package, `pip uninstall bpmn_cwp_verify`. To deactivate the virtual environment: `deactivate`.
 
   The package uses `setuptools` and is configured in `pyproject.toml`. If a new dependency is required (added), then please update the `pyproject.toml` file accordingly so that the install brings it down as expected. All of the `pre-commit` hooks are defined in the `.pre-commit-config.yaml`. Please update as needed. It currently uses `ruff` for linting and formatting. It uses `mypy` for static typechecking.
 
   If using the `mypy` vscode extension, then it is necessary to point the executable path to `.venv/bin/dmypy` for it to work correctly.
+
+## Command-line usage
+
+`verify` checks whether a BPMN workflow is a safe substitution for a CWP model. It requires a state definition (`.txt` or Mermaid `.mmd`), a CWP model (XML or Mermaid `.mmd`), and a BPMN workflow (BPMN XML), in that order.
+
+```text
+verify [--cloud | --cbmc] STATE_FILE CWP_FILE BPMN_FILE
+```
+
+Verification runs locally with Spin by default. Use `--cbmc` to run locally with CBMC or `--cloud` to run remotely.
+
+`check` validates inputs without running a model checker. It accepts a Mermaid state definition, a Mermaid CWP model, and a BPMN XML workflow. Supply at least one file. With a valid state definition, `check` also checks model expressions against the declared types. Without a state file, use `--cwp`, `--bpmn`, or both to check syntax.
+
+```sh
+check state.mmd
+check state.mmd cwp.mmd workflow.bpmn
+check state.mmd --bpmn workflow.bpmn
+check --cwp cwp.mmd --bpmn workflow.bpmn
+```
+
+Run `verify --help` or `check --help` for the full argument list.
 
 ## Generating ANTLR Stuff
 
