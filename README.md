@@ -38,77 +38,20 @@ After that files can be run and generated with
 `antlr4 -o src/bpmncwpverify/ -Dlanguage=Python3 antlr/State.g4`
 Once files are generated, `# type: ignore` needs to be put at the top of the parser file so that if clears pre-commits.
 
-## AWS Account setup
-
-To set up AWS access, you will first need to create an IAM role called `DeveloperVvlab` that has access to the VV Lab AWS account with a policy as follows (replacing `VVLAB_AWS_CONSOLE_ID`, `YOUR_AWS_CONSOLE_ID`, and `VVLAB_EXTERNAL_ID` with the corresponding values):
-
-```
-{
-    "Version": "2012-10-17",
-    "Statement": [
-        {
-            "Effect": "Allow",
-            "Action": "sts:AssumeRole",
-            "Resource": "arn:aws:iam::VVLAB_AWS_CONSOLE_ID:role/DeveloperLambdaAPIRole"
-        }
-    ]
-}
-```
-
-Since AWS root users are not allowed to assume roles, you will also need to create a new IAM user with permission to assume the newly created role:
-
-```
-{
-    "Version": "2012-10-17",
-    "Statement": [
-        {
-            "Effect": "Allow",
-            "Action": "sts:AssumeRole",
-            "Resource": "arn:aws:iam::YOUR_AWS_CONSOLE_ID:role/DeveloperVvlab"
-        }
-    ]
-}
-```
-
-Once this has been done, the ARN for that role (in the format `arn:aws:iam::YOUR_AWS_CONSOLE_ID:role/DeveloperVvlab`) must be added as an allowed user in the VV Lab account.
-
-The Vvlab account's role should have a trust policy like the following:
-```
-{
-    "Version": "2012-10-17",
-    "Statement": [
-        {
-            "Effect": "Allow",
-            "Principal": {
-                "AWS": "arn:aws:iam::YOUR_AWS_CONSOLE_ID:role/DeveloperVvlab"
-            },
-            "Action": "sts:AssumeRole",
-            "Condition": {
-                "StringEquals": {
-                    "sts:ExternalId": "VVLAB_EXTERNAL_ID"
-                }
-            }
-        }
-    ]
-}
-```
-
-To allow for deployments from the CLI as described in [docs/deployments.md](docs/deployments.md), create a profile for the newly created user that will automatically assume the `DeveloperVvlab` role in your account and from there the `DeveloperLambdaAPIRole` role on the VV Lab AWS account by adding the following to your AWS CLI config (found at `~/.aws/config`):
-
-```
-[profile vvlab]
-role_arn = arn:aws:iam::YOUR_AWS_CONSOLE_ID:role/DeveloperVvlab
-source_profile = default
-
-[profile lambda_api_role]
-role_arn = arn:aws:iam::VVLAB_AWS_CONSOLE_ID:role/DeveloperLambdaAPIRole
-source_profile = vvlab
-external_id = VVLAB_EXTERNAL_ID
-```
-
 ## Deployments
 
-See [docs/deployments.md](docs/deployments.md) for instructions on how to deploy this project as an AWS Lambda and use it in production.
+The simplest deployment path is the GitHub Actions workflow. After the changes you want are on `main`, create and push a new version tag:
+
+```bash
+git switch main
+git pull --ff-only origin main
+git tag v0.0.0-beta_8 # choose a new, unused v* tag
+git push origin v0.0.0-beta_8
+```
+
+Pushing a tag matching `v*` starts [Deploy to AWS Lambda](.github/workflows/deploy-lambda.yaml). The workflow checks out the tagged commit, builds the container image, pushes it to ECR as `latest`, and updates the configured Lambda function. Check the repository's **Actions** tab and confirm the run succeeds. The workflow uses GitHub Actions OIDC to assume an AWS deployment role; it does not use your local AWS CLI profile. Repository secrets and AWS role setup are described in [docs/deployments.md](docs/deployments.md).
+
+For manual deployment from a local AWS CLI profile, Lambda settings, IAM setup, and the legacy zip method, see [docs/deployments.md](docs/deployments.md).
 
 If you need to deploy in other environments or need more deployment guidance, please open an issue or contribute your experience to the documentation.
 
