@@ -1,0 +1,322 @@
+# type: ignore
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+from bpmncwpverify.cli import check
+
+
+@pytest.fixture
+def source_files(tmp_path):
+    resources = Path(__file__).parent / "resources" / "simple_example"
+    files = {}
+    for source, filename in (
+        ("state", "state.mmd"),
+        ("cwp", "cwp.mmd"),
+        ("bpmn", "test_bpmn.bpmn"),
+    ):
+        path = tmp_path / filename
+        path.write_text((resources / filename).read_text())
+        files[source] = path
+    return files
+
+
+@pytest.fixture
+def run_check(source_files, monkeypatch, capsys):
+    def run(*args):
+        monkeypatch.setattr(
+            sys, "argv", ["check", *(str(source_files.get(arg, arg)) for arg in args)]
+        )
+        status = check()
+        return status, capsys.readouterr()
+
+    return run
+
+
+def replace_source(source_files, source, old, new):
+    path = source_files[source]
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("state",),
+        ("state", "cwp"),
+        ("state", "--bpmn", "bpmn"),
+        ("state", "cwp", "bpmn"),
+        ("state", "--cwp", "cwp", "--bpmn", "bpmn"),
+    ],
+)
+def test_valid_sources_with_state_succeed(run_check, args):
+    status, output = run_check(*args)
+
+    assert status == 0
+    assert output.out == "No errors found.\n"
+    assert output.err == ""
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("--cwp", "cwp"), ("--bpmn", "bpmn"), ("--cwp", "cwp", "--bpmn", "bpmn")],
+)
+def test_valid_sources_without_state_report_skipped_checks(run_check, args):
+    status, output = run_check(*args)
+
+    assert status == 0
+    assert output.out == (
+        "No syntax errors found. "
+        "State-dependent checks skipped (no state file provided).\n"
+    )
+    assert output.err == ""
+
+
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        ((), "provide at least one state, CWP, or BPMN file"),
+        (
+            ("state", "cwp", "--cwp", "cwp"),
+            "provide CWP either positionally or with --cwp",
+        ),
+        (
+            ("state", "cwp", "bpmn", "--bpmn", "bpmn"),
+            "provide BPMN either positionally or with --bpmn",
+        ),
+        (("--cwp",), "expected one argument"),
+        (("--bpmn",), "expected one argument"),
+        (("--cloud",), "unrecognized arguments: --cloud"),
+    ],
+)
+def test_invalid_arguments_exit_with_usage_error(run_check, capsys, args, message):
+    with pytest.raises(SystemExit) as exc_info:
+        run_check(*args)
+
+    assert exc_info.value.code == 2
+    output = capsys.readouterr()
+    assert message in output.err
+    assert output.out == ""
+
+
+@pytest.mark.parametrize("source", ["state", "cwp", "bpmn"])
+def test_missing_source_file_returns_failure(source_files, run_check, source):
+    source_files[source].unlink()
+
+    status, output = run_check("state", "cwp", "bpmn")
+
+    assert status == 1
+    assert "FILE ERROR" in output.out
+    assert str(source_files[source]) in output.out
+    assert "No errors found" not in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize(
+    "source, text, error_class, message",
+    [
+        ("state", "classDiagram\n class {\n", "StateSyntaxError", "STATE SYNTAX ERROR"),
+        ("cwp", "not a diagram", "CwpSyntaxError", "CWP SYNTAX ERROR"),
+        ("bpmn", "<definitions>", "FileXmlParseError", "no element found"),
+        (
+            "bpmn",
+            "<process />",
+            "BpmnStructureError",
+            "Expected a BPMN definitions root element",
+        ),
+    ],
+)
+def test_invalid_source_reports_path_and_location(
+    source_files, run_check, source, text, error_class, message
+):
+    source_files[source].write_text(text)
+    args = ("state",) if source == "state" else (f"--{source}", source)
+
+    status, output = run_check(*args)
+
+    assert status == 1
+    assert re.search(
+        rf"{re.escape(str(source_files[source]))}:\d+:\d+: {error_class}: \n\t",
+        output.out,
+    )
+    assert message in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize("with_state", [False, True])
+@pytest.mark.parametrize(
+    "source, old, new, position",
+    [
+        ("cwp", "x <= 5", "x +", "8:30"),
+        ("bpmn", "x &#62; 5", "x +", "18:40"),
+        ("bpmn", "(x, [x], x + 1)", "x +", "9:25"),
+    ],
+)
+def test_feel_syntax_errors_report_original_file_location(
+    source_files, run_check, with_state, source, old, new, position
+):
+    replace_source(source_files, source, old, new)
+    args = ("state",) if with_state else ()
+
+    status, output = run_check(*args, f"--{source}", source)
+
+    assert status == 1
+    assert f"{source_files[source]}:{position}: ExpressionParseError:" in output.out
+    assert "Error while parsing expression" in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize(
+    "source, old, new, error_class, message, position",
+    [
+        (
+            "cwp",
+            "x <= 5",
+            "x + true",
+            "ExpressionComputationCompatabilityError",
+            "cannot be computed",
+            "8:27",
+        ),
+        (
+            "cwp",
+            "x <= 5",
+            "x + 1",
+            "FlowExpressionError",
+            "Transition guard must evaluate to a bool",
+            "8:27",
+        ),
+        (
+            "cwp",
+            "x = 0",
+            "x = true",
+            "TypingAssignCompatabilityError",
+            "cannot by assigned",
+            "6:20",
+        ),
+        (
+            "bpmn",
+            "(x, [x], x + 1)",
+            "(x, [x], true)",
+            "TypingAssignCompatabilityError",
+            "cannot by assigned",
+            "9:22",
+        ),
+        (
+            "bpmn",
+            "x &#62; 5",
+            "x + true",
+            "FlowExpressionError",
+            "cannot be computed",
+            "18:37",
+        ),
+        (
+            "bpmn",
+            "x &#62; 5",
+            "x + 1",
+            "FlowExpressionError",
+            "Flow expression must evaluate to a bool",
+            "18:37",
+        ),
+    ],
+)
+def test_type_errors_require_state_and_report_original_file_location(
+    source_files, run_check, source, old, new, error_class, message, position
+):
+    replace_source(source_files, source, old, new)
+
+    syntax_status, syntax_output = run_check(f"--{source}", source)
+    assert syntax_status == 0
+    assert "State-dependent checks skipped" in syntax_output.out
+
+    status, output = run_check("state", f"--{source}", source)
+
+    assert status == 1
+    assert f"{source_files[source]}:{position}: {error_class}:" in output.out
+    assert message in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize("attribute", ["sourceRef", "targetRef"])
+def test_missing_bpmn_flow_reference_is_reported(source_files, run_check, attribute):
+    replace_source(source_files, "bpmn", f'{attribute}="Task_1"', "")
+
+    status, output = run_check("state", "--bpmn", "bpmn")
+
+    assert status == 1
+    assert "BpmnStructureError:" in output.out
+    assert f"Missing required '{attribute}' attribute" in output.out
+    assert output.err == ""
+
+
+def test_missing_bpmn_element_id_is_reported(source_files, run_check):
+    replace_source(source_files, "bpmn", 'id="Task_1"', "")
+
+    status, output = run_check("state", "--bpmn", "bpmn")
+
+    assert status == 1
+    assert f"{source_files['bpmn']}: BpmnStructureError:" in output.out
+    assert "Missing required 'id' attribute" in output.out
+    assert output.err == ""
+
+
+def test_error_without_location_is_reported(source_files, run_check):
+    replace_source(source_files, "cwp", ": x = 0", "")
+
+    status, output = run_check("state", "cwp")
+
+    assert status == 1
+    assert f"{source_files['cwp']}: UnassignedVariableError:" in output.out
+    assert "variable x was never assigned" in output.out
+    assert output.err == ""
+
+
+def test_invalid_state_does_not_prevent_other_sources_being_checked(
+    source_files, run_check
+):
+    source_files["state"].write_text("classDiagram\n class {\n")
+    source_files["cwp"].write_text("not a diagram")
+    source_files["bpmn"].write_text("<definitions>")
+
+    status, output = run_check("state", "cwp", "bpmn")
+
+    assert status == 1
+    for source, error_class in (
+        ("state", "StateSyntaxError"),
+        ("cwp", "CwpSyntaxError"),
+        ("bpmn", "FileXmlParseError"),
+    ):
+        assert str(source_files[source]) in output.out
+        assert f"{error_class}:" in output.out
+    assert "No errors found" not in output.out
+    assert output.err == ""
+
+
+def test_syntax_check_collects_multiple_feel_errors(source_files, run_check):
+    replace_source(source_files, "cwp", "x <= 5", "x +")
+    replace_source(source_files, "bpmn", "x &#62; 5", "x +")
+    replace_source(source_files, "bpmn", "(x, [x], x + 1)", "x +")
+
+    status, output = run_check("--cwp", "cwp", "--bpmn", "bpmn")
+
+    assert status == 1
+    assert output.out.count("ExpressionParseError:") == 3
+    assert f"{source_files['cwp']}:8:30:" in output.out
+    assert f"{source_files['bpmn']}:9:25:" in output.out
+    assert f"{source_files['bpmn']}:18:40:" in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize("with_state", [False, True])
+def test_public_bpmn_process_is_skipped(source_files, run_check, with_state):
+    replace_source(source_files, "bpmn", "(x, [x], x + 1)", "x +")
+    replace_source(source_files, "bpmn", 'isExecutable="true"', 'processType="Public"')
+    args = ("state",) if with_state else ()
+
+    status, output = run_check(*args, "--bpmn", "bpmn")
+
+    assert status == 0
+    assert "Error:" not in output.out
+    assert output.err == ""
