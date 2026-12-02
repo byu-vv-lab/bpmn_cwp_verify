@@ -80,7 +80,7 @@ class ProcessBuilder:
             except ErrorException as exc:
                 if expression_source is not None:
                     expression_source.remap_error(exc.error)
-                raise
+                return Failure(exc.error)
             type_result = feel_expression.type_check(self._state)
 
             if not_(is_successful)(type_result):
