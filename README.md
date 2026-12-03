@@ -45,8 +45,8 @@ The simplest deployment path is the GitHub Actions workflow. After the changes y
 ```bash
 git switch main
 git pull --ff-only origin main
-git tag v0.0.0-beta_8 # choose a new, unused v* tag
-git push origin v0.0.0-beta_8
+git tag v0.0.0-beta_X # choose a new, unused v* tag, replacing X with a new number (you can see the tag history under the github actions tag on the repo)
+git push origin v0.0.0-beta_X
 ```
 
 Pushing a tag matching `v*` starts [Deploy to AWS Lambda](.github/workflows/deploy-lambda.yaml). The workflow checks out the tagged commit, builds the container image, pushes it to ECR as `latest`, and updates the configured Lambda function. Check the repository's **Actions** tab and confirm the run succeeds. The workflow uses GitHub Actions OIDC to assume an AWS deployment role; it does not use your local AWS CLI profile. Repository secrets and AWS role setup are described in [docs/deployments.md](docs/deployments.md).
