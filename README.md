@@ -47,6 +47,7 @@ check state.mmd
 check state.mmd cwp.mmd workflow.bpmn
 check state.mmd --bpmn workflow.bpmn
 check --cwp cwp.mmd --bpmn workflow.bpmn
+check --json state.mmd --cwp cwp.mmd
 ```
 
 Run `verify --help` or `check --help` for the full argument list.

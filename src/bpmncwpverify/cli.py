@@ -1,4 +1,5 @@
 import argparse
+import json
 import logging
 from collections.abc import Callable
 from typing import TypeVar
@@ -16,7 +17,7 @@ from bpmncwpverify.core.cbmc import (
     CbmcVerificationReport,
     verify_with_cbmc,
 )
-from bpmncwpverify.core.checking import check_sources
+from bpmncwpverify.core.checking import Diagnostic, check_sources
 from bpmncwpverify.core.cwp import Cwp
 from bpmncwpverify.core.error import (
     Error,
@@ -82,6 +83,9 @@ def _get_argument_parser(*, check_only: bool = False) -> "argparse.ArgumentParse
         )
         argument_parser.add_argument(
             "--bpmn", dest="bpmn_option", metavar="FILE", help="BPMN XML file to check"
+        )
+        argument_parser.add_argument(
+            "--json", action="store_true", help="Print diagnostics as a JSON array"
         )
         return argument_parser
 
@@ -353,7 +357,11 @@ def check() -> int:
             continue
         result = read_file_as_string(path)
         if not is_successful(result):
-            print(get_error_message(unsafe_perform_io(result.failure())))
+            error = unsafe_perform_io(result.failure())
+            if args.json:
+                print(json.dumps([Diagnostic.from_error(source, error).to_dict()]))
+            else:
+                print(get_error_message(error))
             return 1
         sources[source] = unsafe_perform_io(result.unwrap())
 
@@ -362,6 +370,10 @@ def check() -> int:
         cwp_source=sources.get("cwp"),
         bpmn_source=sources.get("bpmn"),
     )
+    if args.json:
+        print(json.dumps([diagnostic.to_dict() for diagnostic in diagnostics]))
+        return 1 if diagnostics else 0
+
     for diagnostic in diagnostics:
         path = source_paths[diagnostic.source]
         position = ""

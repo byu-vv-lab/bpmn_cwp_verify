@@ -45,6 +45,15 @@ class Diagnostic:
         self.line = line
         self.col = col
 
+    def to_dict(self) -> dict[str, str | int | None]:
+        return {
+            "source": self.source,
+            "error_class": self.error_class,
+            "error_message": self.error_message,
+            "line": self.line,
+            "col": self.col,
+        }
+
     @classmethod
     def from_error(cls, source: str, error: Error) -> "Diagnostic":
         error_class = error.__class__.__name__

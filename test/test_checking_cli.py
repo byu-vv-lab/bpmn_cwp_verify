@@ -1,4 +1,5 @@
 # type: ignore
+import json
 import re
 import sys
 from pathlib import Path
@@ -79,6 +80,7 @@ def test_valid_sources_without_state_report_skipped_checks(run_check, args):
     "args, message",
     [
         ((), "provide at least one state, CWP, or BPMN file"),
+        (("--json",), "provide at least one state, CWP, or BPMN file"),
         (
             ("state", "cwp", "--cwp", "cwp"),
             "provide CWP either positionally or with --cwp",
@@ -112,6 +114,48 @@ def test_missing_source_file_returns_failure(source_files, run_check, source):
     assert "FILE ERROR" in output.out
     assert str(source_files[source]) in output.out
     assert "No errors found" not in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize("state_args", [(), ("state",)])
+def test_json_success_returns_empty_array(run_check, state_args):
+    status, output = run_check("--json", *state_args, "--cwp", "cwp")
+
+    assert status == 0
+    assert json.loads(output.out) == []
+    assert output.err == ""
+
+
+def test_json_reports_diagnostics_for_multiple_sources(source_files, run_check):
+    replace_source(source_files, "cwp", ": x = 0", "")
+    replace_source(source_files, "bpmn", "x &#62; 5", "x + true")
+
+    status, output = run_check("--json", "state", "cwp", "bpmn")
+
+    assert status == 1
+    cwp, bpmn = json.loads(output.out)
+    fields = {"source", "error_class", "error_message", "line", "col"}
+    assert cwp.keys() == bpmn.keys() == fields
+    assert (cwp["source"], cwp["error_class"]) == ("cwp", "UnassignedVariableError")
+    assert "variable x was never assigned" in cwp["error_message"]
+    assert cwp["line"] is None and cwp["col"] is None
+    assert (bpmn["source"], bpmn["error_class"]) == ("bpmn", "FlowExpressionError")
+    assert "cannot be computed" in bpmn["error_message"]
+    assert (bpmn["line"], bpmn["col"]) == (18, 37)
+    assert output.err == ""
+
+
+def test_json_reports_missing_file(source_files, run_check):
+    source_files["bpmn"].unlink()
+
+    status, output = run_check("--json", "--bpmn", "bpmn")
+
+    assert status == 1
+    (diagnostic,) = json.loads(output.out)
+    assert diagnostic["source"] == "bpmn"
+    assert diagnostic["error_class"] == "FileReadFileError"
+    assert str(source_files["bpmn"]) in diagnostic["error_message"]
+    assert diagnostic["line"] is None and diagnostic["col"] is None
     assert output.err == ""
 
 
