@@ -2,6 +2,7 @@ from typing import Any, cast
 
 from antlr4 import CommonTokenStream, InputStream, ParseTreeWalker
 from antlr4.error.ErrorStrategy import ParseCancellationException
+from antlr4.tree.Tree import ParseTreeListener, RuleNode
 from returns.functions import not_
 from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
@@ -24,6 +25,16 @@ from bpmncwpverify.core.typechecking import BOOL
 
 
 class CwpMermaidParser:
+    class _CheckingWalker(ParseTreeWalker):  # type: ignore[misc]
+        def __init__(self, errors: list[Error]) -> None:
+            self.errors = errors
+
+        def exitRule(self, listener: ParseTreeListener, r: RuleNode) -> None:
+            try:
+                super().exitRule(listener, r)
+            except ErrorException as exc:
+                self.errors.append(exc.error)
+
     class _BuilderListener(CwpListener):
         def __init__(
             self, builder: "CwpBuilder", state: State, source: str | None = None
@@ -172,17 +183,26 @@ class CwpMermaidParser:
         return cast(CwpParser.DiagramContext, cast(Any, parser).diagram())
 
     @staticmethod
-    def from_mmd(mmd_str: str, state: State) -> Result["Cwp", Error]:
+    def from_mmd(
+        mmd_str: str, state: State, *, errors: list[Error] | None = None
+    ) -> Result["Cwp", Error]:
         listener = CwpMermaidParser._BuilderListener(CwpBuilder(), state, mmd_str)
+        first_error = len(errors) if errors is not None else 0
 
         try:
             tree = CwpMermaidParser.parse_tree(mmd_str)
-            ParseTreeWalker().walk(listener, tree)
+            walker = (
+                ParseTreeWalker()
+                if errors is None
+                else CwpMermaidParser._CheckingWalker(errors)
+            )
+            walker.walk(listener, tree)
         except ParseCancellationException as e:
             return Failure(locate_parse_error(CwpSyntaxError(str(e)), e))
         except ErrorException as e:
             assert e.args, "Error does not have enough arguments"
             return Failure(e.error)
 
-        result: Result[Cwp, Error] = listener.builder.build()
-        return result
+        if errors is not None and len(errors) > first_error:
+            return Failure(errors[first_error])
+        return listener.builder.build()

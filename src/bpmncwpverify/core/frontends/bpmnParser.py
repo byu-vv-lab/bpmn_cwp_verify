@@ -1,7 +1,5 @@
-from typing import cast
 from xml.etree.ElementTree import Element
 
-from returns.functions import not_
 from returns.pipeline import is_successful
 from returns.result import Failure, Result
 
@@ -19,7 +17,11 @@ from bpmncwpverify.visitors.bpmn_graph_visitor import GraphVizVisitor
 
 
 def from_xml(
-    root: Element, state: State, sources: XmlSourceMap | None = None
+    root: Element,
+    state: State,
+    sources: XmlSourceMap | None = None,
+    *,
+    errors: list[Error] | None = None,
 ) -> Result["Bpmn", Error]:
     if root.tag != f"{{{BPMN_XML_NAMESPACE['bpmn']}}}definitions":
         return Failure(
@@ -38,15 +40,31 @@ def from_xml(
         participants = []
 
     bpmn_builder = BpmnBuilder()
+    first_error = len(errors) if errors is not None else 0
     for process_element in processes:
         # This is for filtering out dummy processes that some tools add
         if process_element.attrib.get("processType", "Private") == "Public":
             continue
 
-        process = process_from_xml(process_element, participants, state, sources)
-        if not_(is_successful)(process):
-            return cast(Result[Bpmn, Error], process)
-        bpmn_builder = bpmn_builder.with_process(process.unwrap())
+        before_process = len(errors) if errors is not None else 0
+        try:
+            process = process_from_xml(
+                process_element, participants, state, sources, errors=errors
+            )
+        except ErrorException as exc:
+            if errors is None:
+                raise
+            errors.append(exc.error)
+        else:
+            if is_successful(process):
+                bpmn_builder = bpmn_builder.with_process(process.unwrap())
+            elif errors is None:
+                return Failure(process.failure())
+            elif len(errors) == before_process:
+                errors.append(process.failure())
+
+    if errors is not None and len(errors) > first_error:
+        return Failure(errors[first_error])
 
     ##############
     # Build and add messages
@@ -75,8 +93,12 @@ def from_xml(
             except ErrorException as exc:
                 if sources is not None:
                     exc.error.location = sources.location(msg_flow)
-                return Failure(exc.error)
+                if errors is None:
+                    return Failure(exc.error)
+                errors.append(exc.error)
 
+    if errors is not None and len(errors) > first_error:
+        return Failure(errors[first_error])
     return bpmn_builder.build()
 
 

@@ -59,6 +59,8 @@ def from_xml(
     participants: list[Element],
     state: State,
     sources: XmlSourceMap | None = None,
+    *,
+    errors: list[Error] | None = None,
 ) -> Result["Process", Error]:
     id = element.attrib.get("id")
     if not id:
@@ -70,7 +72,7 @@ def from_xml(
 
     builder = ProcessBuilder(id, name, state)
 
-    for sub_element in element:
+    def add_element(sub_element: Element) -> Result[None, Error]:
         tag = sub_element.tag.partition("}")[2]
 
         element_result = get_element_type(tag)
@@ -115,31 +117,66 @@ def from_xml(
         if not_(is_successful)(verified_result):
             return Failure(verified_result.failure())
 
-        builder = builder.with_element(class_object)
+        builder.with_element(class_object)
+        return Success(None)
 
-    for seq_flow in element.findall("bpmn:sequenceFlow", BPMN_XML_NAMESPACE):
+    first_error = len(errors) if errors is not None else 0
+    for sub_element in element:
+        try:
+            result = add_element(sub_element)
+        except ErrorException as exc:
+            if errors is None:
+                raise
+            errors.append(exc.error)
+        else:
+            if not is_successful(result):
+                if errors is None:
+                    return Failure(result.failure())
+                errors.append(result.failure())
+
+    link_flows = errors is None or len(errors) == first_error
+
+    def add_flow(seq_flow: Element) -> Result[None, Error]:
+        flow_id = seq_flow.attrib.get("id")
+        if not flow_id:
+            return Success(None)  # Reported by add_element.
         for attribute in ("sourceRef", "targetRef"):
             if not seq_flow.get(attribute):
                 error = BpmnStructureError(
-                    seq_flow.attrib["id"],
+                    flow_id,
                     f"Missing required '{attribute}' attribute",
                 )
                 if sources is not None:
                     error.location = sources.location(seq_flow)
                 return Failure(error)
 
-        result_builder: Result[ProcessBuilder, Error] = builder.with_process_flow(
-            seq_flow.attrib["id"],
+        expression = seq_flow.attrib.get("name", "")
+        source = sources.attribute(seq_flow, "name") if sources is not None else None
+        if not link_flows:
+            return builder.check_flow_expression(flow_id, expression, source).map(
+                lambda _: None
+            )
+        return builder.with_process_flow(
+            flow_id,
             seq_flow.attrib["sourceRef"],
             seq_flow.attrib["targetRef"],
-            seq_flow.attrib.get("name", ""),
-            sources.attribute(seq_flow, "name") if sources is not None else None,
-        )
-        if is_successful(result_builder):
-            builder = result_builder.unwrap()
+            expression,
+            source,
+        ).map(lambda _: None)
+
+    for seq_flow in element.findall("bpmn:sequenceFlow", BPMN_XML_NAMESPACE):
+        try:
+            result = add_flow(seq_flow)
+        except ErrorException as exc:
+            if errors is None:
+                raise
+            errors.append(exc.error)
         else:
-            return Failure(result_builder.failure())
+            if not is_successful(result):
+                if errors is None:
+                    return Failure(result.failure())
+                errors.append(result.failure())
 
-    builder = builder.with_boundary_events()
-
-    return builder.build()
+    if errors is not None and len(errors) > first_error:
+        return Failure(errors[first_error])
+    return builder.with_boundary_events().build()

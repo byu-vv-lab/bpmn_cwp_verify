@@ -338,6 +338,62 @@ def test_invalid_state_does_not_prevent_other_sources_being_checked(
     assert output.err == ""
 
 
+def test_check_reports_multiple_state_declaration_errors(source_files, run_check):
+    source_files["state"].write_text(
+        "classDiagram\n"
+        "class x { <<variable>> int }\n"
+        "class y { <<variable>> int }\n"
+        "class x { <<variable>> int }\n"
+        "class y { <<variable>> int }\n"
+    )
+
+    status, output = run_check("--json", "state")
+
+    assert status == 1
+    assert [
+        (error["source"], error["error_class"], error["line"], error["col"])
+        for error in json.loads(output.out)
+    ] == [
+        ("state", "StateMultipleDefinitionError", 4, 7),
+        ("state", "StateMultipleDefinitionError", 5, 7),
+    ]
+    assert output.err == ""
+
+
+def test_check_reports_multiple_cwp_guard_errors(source_files, run_check):
+    replace_source(source_files, "cwp", "x <= 5", "x + true")
+    replace_source(source_files, "cwp", "x > 5", "x + 1")
+
+    status, output = run_check("state", "cwp")
+
+    assert status == 1
+    headers = [
+        line for line in output.out.splitlines() if line and not line[0].isspace()
+    ]
+    assert headers == [
+        f"{source_files['cwp']}:8:27: ExpressionComputationCompatabilityError: ",
+        f"{source_files['cwp']}:10:25: FlowExpressionError: ",
+    ]
+    assert output.err == ""
+
+
+def test_check_reports_bpmn_behavior_and_guard_errors(source_files, run_check):
+    replace_source(source_files, "bpmn", "(x, [x], x + 1)", "(x, [x], true)")
+    replace_source(source_files, "bpmn", "x &#60;=5", "x + true")
+
+    status, output = run_check("--json", "state", "--bpmn", "bpmn")
+
+    assert status == 1
+    assert [
+        (error["source"], error["error_class"], error["line"], error["col"])
+        for error in json.loads(output.out)
+    ] == [
+        ("bpmn", "TypingAssignCompatabilityError", 9, 22),
+        ("bpmn", "FlowExpressionError", 14, 37),
+    ]
+    assert output.err == ""
+
+
 def test_syntax_check_collects_multiple_feel_errors(source_files, run_check):
     replace_source(source_files, "cwp", "x <= 5", "x +")
     replace_source(source_files, "bpmn", "x &#62; 5", "x +")

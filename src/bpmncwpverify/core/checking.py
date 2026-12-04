@@ -1,3 +1,5 @@
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any, cast
 from xml.etree.ElementTree import Element, ParseError
 
@@ -66,6 +68,26 @@ class Diagnostic:
             line=location.line if location else None,
             col=location.column if location else None,
         )
+
+    @classmethod
+    def internal_error(cls, source: str, exc: Exception) -> "Diagnostic":
+        return cls(
+            source,
+            "InternalCheckError",
+            f"The checker could not finish ({type(exc).__name__}).",
+        )
+
+
+@contextmanager
+def _collect_check_errors(
+    source: str, diagnostics: list[Diagnostic]
+) -> Generator[None, None, None]:
+    try:
+        yield
+    except ErrorException as exc:
+        diagnostics.append(Diagnostic.from_error(source, exc.error))
+    except Exception as exc:
+        diagnostics.append(Diagnostic.internal_error(source, exc))
 
 
 def _check_cwp_feel_syntax(
@@ -145,63 +167,73 @@ def check_sources(
     cur_state: State | None = None
 
     if state_source is not None:
-        state_result: Result[State, Error] = State.from_mmd_str(state_def=state_source)
-        if is_successful(state_result):
-            cur_state = state_result.unwrap()
-        else:
-            state_error: Error = state_result.failure()
-            state_diagnostic = Diagnostic.from_error("state", state_error)
-            source_errors.append(state_diagnostic)
+        with _collect_check_errors("state", source_errors):
+            state_errors: list[Error] = []
+            state_result = State.from_mmd_str(state_source, errors=state_errors)
+            if is_successful(state_result):
+                cur_state = state_result.unwrap()
+            else:
+                source_errors.extend(
+                    Diagnostic.from_error("state", error)
+                    for error in (state_errors or [state_result.failure()])
+                )
 
     if cwp_source is not None:
-        if cur_state is None:
-            try:
-                tree = CwpMermaidParser.parse_tree(cwp_source)
-            except ParseCancellationException as exc:
-                source_errors.append(
-                    Diagnostic.from_error(
-                        "cwp", locate_parse_error(CwpSyntaxError(str(exc)), exc)
+        with _collect_check_errors("cwp", source_errors):
+            if cur_state is None:
+                try:
+                    tree = CwpMermaidParser.parse_tree(cwp_source)
+                except ParseCancellationException as exc:
+                    source_errors.append(
+                        Diagnostic.from_error(
+                            "cwp", locate_parse_error(CwpSyntaxError(str(exc)), exc)
+                        )
                     )
-                )
+                else:
+                    source_errors.extend(_check_cwp_feel_syntax(tree, cwp_source))
             else:
-                source_errors.extend(_check_cwp_feel_syntax(tree, cwp_source))
-        else:
-            result = CwpMermaidParser.from_mmd(cwp_source, cur_state)
-            if not is_successful(result):
-                source_errors.append(Diagnostic.from_error("cwp", result.failure()))
+                cwp_errors: list[Error] = []
+                result = CwpMermaidParser.from_mmd(
+                    cwp_source, cur_state, errors=cwp_errors
+                )
+                if not is_successful(result):
+                    source_errors.extend(
+                        Diagnostic.from_error("cwp", error)
+                        for error in (cwp_errors or [result.failure()])
+                    )
 
     if bpmn_source is not None:
-        try:
-            root = ElementTree.fromstring(bpmn_source)
-        except (ParseError, DefusedXmlException) as exc:
-            error = FileXmlParseError.from_exception(exc)
-            source_errors.append(Diagnostic.from_error("bpmn", error))
-        else:
-            sources = XmlSourceMap(bpmn_source, root)
-            if root.tag != f"{{{BPMN_XML_NAMESPACE['bpmn']}}}definitions":
-                root_error = BpmnStructureError(
-                    root.tag, "Expected a BPMN definitions root element"
-                )
-                root_error.location = sources.location(root)
-                source_errors.append(Diagnostic.from_error("bpmn", root_error))
-                return source_errors
-
-            if cur_state is None:
-                source_errors.extend(_check_bpmn_feel_syntax(root, sources))
-
+        with _collect_check_errors("bpmn", source_errors):
+            try:
+                root = ElementTree.fromstring(bpmn_source)
+            except (ParseError, DefusedXmlException) as exc:
+                error = FileXmlParseError.from_exception(exc)
+                source_errors.append(Diagnostic.from_error("bpmn", error))
             else:
-                try:
-                    bpmn_result: Result[Bpmn, Error] = from_xml(
-                        root, cur_state, sources
+                sources = XmlSourceMap(bpmn_source, root)
+                if root.tag != f"{{{BPMN_XML_NAMESPACE['bpmn']}}}definitions":
+                    root_error = BpmnStructureError(
+                        root.tag, "Expected a BPMN definitions root element"
                     )
-                except ErrorException as exc:
-                    source_errors.append(Diagnostic.from_error("bpmn", exc.error))
+                    root_error.location = sources.location(root)
+                    source_errors.append(Diagnostic.from_error("bpmn", root_error))
+                    return source_errors
+
+                if cur_state is None:
+                    source_errors.extend(_check_bpmn_feel_syntax(root, sources))
                 else:
-                    if not is_successful(bpmn_result):
-                        bpmn_error: Error = bpmn_result.failure()
-                        bpmn_diagnostic: Diagnostic = Diagnostic.from_error(
-                            "bpmn", bpmn_error
+                    bpmn_errors: list[Error] = []
+                    try:
+                        bpmn_result: Result[Bpmn, Error] = from_xml(
+                            root, cur_state, sources, errors=bpmn_errors
                         )
-                        source_errors.append(bpmn_diagnostic)
+                    except ErrorException as exc:
+                        bpmn_errors.append(exc.error)
+                    else:
+                        if not bpmn_errors and not is_successful(bpmn_result):
+                            bpmn_errors.append(bpmn_result.failure())
+                    source_errors.extend(
+                        Diagnostic.from_error("bpmn", error) for error in bpmn_errors
+                    )
 
     return source_errors

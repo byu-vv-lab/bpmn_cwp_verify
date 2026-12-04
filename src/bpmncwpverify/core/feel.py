@@ -101,7 +101,10 @@ class Feel:
         def exitCompilation_unit(
             self, ctx: FeelExprParser.Compilation_unitContext
         ) -> None:
-            assert len(self.stack) == 1
+            if len(self.stack) != 1:
+                raise RuntimeError(
+                    f"Expected one FEEL expression on the parser stack, found {len(self.stack)}"
+                )
             self.ast = self.stack.pop()
 
         def exitNumberLiteral(self, ctx: FeelExprParser.NumberLiteralContext) -> None:

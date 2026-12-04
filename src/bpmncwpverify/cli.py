@@ -346,6 +346,20 @@ def check() -> int:
     if all(path is None for path in (args.state_file, args.cwp_file, args.bpmn_file)):
         argument_parser.error("provide at least one state, CWP, or BPMN file")
 
+    try:
+        return _run_check(args)
+    except BrokenPipeError:
+        return 1
+    except Exception as exc:
+        diagnostic = Diagnostic.internal_error("check", exc)
+        if args.json:
+            print(json.dumps([diagnostic.to_dict()]))
+        else:
+            print(f"check: {diagnostic.error_class}: {diagnostic.error_message}")
+        return 1
+
+
+def _run_check(args: argparse.Namespace) -> int:
     source_paths = {
         "state": args.state_file,
         "cwp": args.cwp_file,
