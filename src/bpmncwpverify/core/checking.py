@@ -119,8 +119,9 @@ def _check_cwp_feel_syntax(
     return diagnostics
 
 
-def _check_bpmn_feel_syntax(root: Element, sources: XmlSourceMap) -> list[Diagnostic]:
-    diagnostics: list[Diagnostic] = []
+def _check_bpmn_feel_syntax(
+    root: Element, sources: XmlSourceMap, diagnostics: list[Diagnostic]
+) -> None:
     for process in root.findall("bpmn:process", BPMN_XML_NAMESPACE):
         if process.get("processType", "Private") == "Public":
             continue
@@ -154,8 +155,6 @@ def _check_bpmn_feel_syntax(root: Element, sources: XmlSourceMap) -> list[Diagno
                     except ErrorException as exc:
                         mapped.remap_error(exc.error)
                         diagnostics.append(Diagnostic.from_error("bpmn", exc.error))
-
-    return diagnostics
 
 
 def check_sources(
@@ -220,20 +219,19 @@ def check_sources(
                     return source_errors
 
                 if cur_state is None:
-                    source_errors.extend(_check_bpmn_feel_syntax(root, sources))
+                    _check_bpmn_feel_syntax(root, sources, source_errors)
                 else:
                     bpmn_errors: list[Error] = []
                     try:
                         bpmn_result: Result[Bpmn, Error] = from_xml(
                             root, cur_state, sources, errors=bpmn_errors
                         )
-                    except ErrorException as exc:
-                        bpmn_errors.append(exc.error)
-                    else:
                         if not bpmn_errors and not is_successful(bpmn_result):
                             bpmn_errors.append(bpmn_result.failure())
-                    source_errors.extend(
-                        Diagnostic.from_error("bpmn", error) for error in bpmn_errors
-                    )
+                    finally:
+                        source_errors.extend(
+                            Diagnostic.from_error("bpmn", error)
+                            for error in bpmn_errors
+                        )
 
     return source_errors
