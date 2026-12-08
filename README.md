@@ -94,13 +94,12 @@ JavaScript and `.wasm` as `application/wasm`. The relative asset paths also work
 under a site subdirectory. Rebuild the bundle whenever the frontend or checker
 changes. [Pyodide deployment guide](https://pyodide.org/en/314.0.8/usage/downloading-and-deploying.html)
 
-Upload Mermaid State or CWP (`.mmd`) to edit the source and see a live preview.
-The browser checks both Mermaid documents and BPMN XML on upload and 350 ms after
-edits stop. CWP and BPMN typechecking requires a valid Mermaid State definition.
-Select a diagnostic's location to jump to the corresponding source in a Mermaid
-editor. BPMN diagnostics show the line and column when available. The checker
-runs in a local worker with bundled assets. Mermaid previews load their renderer
-separately from a CDN. [Pyodide worker guide](https://pyodide.org/en/314.0.8/usage/webworker.html)
+Upload BPMN XML, Mermaid State, or Mermaid CWP to edit the source. The browser
+checks these documents on upload and 350 ms after edits stop. CWP and BPMN
+typechecking requires a valid Mermaid State definition. The editors highlight
+errors with source locations. Select a diagnostic's location to jump to that
+text. The checker runs in a local worker with bundled assets. Mermaid previews
+load their renderer separately from a CDN. [Pyodide worker guide](https://pyodide.org/en/314.0.8/usage/webworker.html)
 
 Local diagnostics are advisory. **Run verification** sends the latest source for
 all three files to Lambda, including supported legacy State text and CWP XML

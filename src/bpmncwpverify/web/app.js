@@ -1,10 +1,10 @@
 const byId = (id) => document.getElementById(id);
 const documents = {
-  bpmn: {},
+  bpmn: { editor: byId('bpmnText'), card: byId('bpmnContainer') },
   cwp: { editor: byId('mmdText'), card: byId('mmdContainer'), preview: byId('mermaidPreview') },
   state: { editor: byId('stateMmdText'), card: byId('stateMmdContainer'), preview: byId('stateMermaidPreview') },
 };
-const editors = Object.values(documents).filter((entry) => entry.editor);
+const editors = Object.values(documents);
 const sourceChanges = new EventTarget();
 const EDIT_DELAY_MS = 350;
 const CHECK_TIMEOUT_MS = 30_000;
@@ -30,8 +30,13 @@ function collectSources(localOnly) {
       readError ??= selection.error;
     } else if (selection.text === undefined) {
       reading = true;
+    } else if (selection.supported) {
+      const text = entry.editor.value;
+      // Preserve the line endings of an untouched BPMN upload for Lambda.
+      const useUpload = !localOnly && key === 'bpmn' && text === selection.initialEditorValue;
+      sources[key] = useUpload ? selection.text : text;
     } else {
-      sources[key] = selection.supported && entry.editor ? entry.editor.value : selection.text;
+      sources[key] = selection.text;
     }
   }
   return { sources, reading, readError };
@@ -110,6 +115,61 @@ byId('retryChecker').addEventListener('click', () => {
   scheduleCheck();
 });
 
+function configureHighlights(editor) {
+  const layer = document.createElement('div');
+  const content = document.createElement('div');
+  const mirror = document.createTextNode('');
+  layer.className = 'editor-highlight-layer';
+  layer.setAttribute('aria-hidden', 'true');
+  content.className = 'editor-highlight-content';
+  layer.append(content);
+  editor.before(layer);
+
+  let diagnostics = [];
+  const range = document.createRange();
+  function syncScroll() {
+    content.style.transform = `translate(${-editor.scrollLeft}px, ${-editor.scrollTop}px)`;
+  }
+
+  function paint() {
+    content.replaceChildren(mirror);
+    if (!diagnostics.length || !editor.clientWidth) return;
+
+    layer.style.width = `${editor.clientWidth}px`;
+    layer.style.height = `${editor.clientHeight}px`;
+    const origin = content.getBoundingClientRect();
+    const marks = document.createDocumentFragment();
+
+    // Measure the uninterrupted text so marks do not affect wrapping or shaping.
+    for (const { start, end } of diagnostics) {
+      range.setStart(mirror, start);
+      range.setEnd(mirror, end);
+      for (const rect of range.getClientRects()) {
+        if (!rect.height) continue;
+        const point = start === end || rect.width === 0;
+        const mark = document.createElement('span');
+        mark.className = point ? 'editor-error-mark editor-error-point' : 'editor-error-mark';
+        mark.style.left = `${rect.left - origin.left}px`;
+        mark.style.top = `${rect.top - origin.top}px`;
+        mark.style.width = `${point ? 2 : rect.width}px`;
+        mark.style.height = `${rect.height}px`;
+        marks.append(mark);
+      }
+    }
+    content.append(marks);
+    syncScroll();
+  }
+
+  editor.addEventListener('scroll', syncScroll);
+  new ResizeObserver(paint).observe(editor);
+  return (source = '', results = []) => {
+    diagnostics = results.flatMap(({ range }) => range ? [range] : []);
+    // Keep the final empty line measurable for end-of-file diagnostics.
+    mirror.data = diagnostics.length ? source + '\u200b' : '';
+    paint();
+  };
+}
+
 function renderChecks(results = {}, sources = {}) {
   const hasSupportedSelection = Object.values(documents).some((entry) => entry.selection?.supported);
   byId('checkerMessage').hidden = !checkerFailure || !hasSupportedSelection;
@@ -117,10 +177,10 @@ function renderChecks(results = {}, sources = {}) {
 
   for (const [key, entry] of Object.entries(documents)) {
     const { diagnostics, selection } = entry;
-    diagnostics.replaceChildren();
-    if (!selection) continue;
-
     const result = results[key];
+    diagnostics.replaceChildren();
+    entry.highlight(sources[key], result?.diagnostics);
+    if (!selection) continue;
     if (selection.error) addStatus(diagnostics, selection.error);
     else if (!selection.supported) addStatus(diagnostics, 'Legacy format available for verification.');
     else if (result) renderResult(entry, result, sources[key]);
@@ -158,16 +218,14 @@ function renderResult(entry, result, text) {
       const { start, end } = diagnostic.range;
       const lines = text.slice(0, start).split(/\r\n?|\n/);
       const position = `Line ${lines.length}, column ${lines.at(-1).length + 1}`;
-      const location = document.createElement(entry.editor ? 'button' : 'span');
+      const location = document.createElement('button');
       location.textContent = position;
-      if (entry.editor) {
-        location.type = 'button';
-        location.className = 'diagnostic-location';
-        location.addEventListener('click', () => {
-          entry.editor.focus();
-          entry.editor.setSelectionRange(start, end);
-        });
-      }
+      location.type = 'button';
+      location.className = 'diagnostic-location';
+      location.addEventListener('click', () => {
+        entry.editor.focus();
+        entry.editor.setSelectionRange(start, end);
+      });
       item.append(location, ' ');
     }
     item.append(diagnostic.message.trim());
@@ -226,24 +284,25 @@ for (const [key, entry] of Object.entries(documents)) {
   const filename = byId(`${key}FileName`);
   entry.diagnostics = byId(`${key}Diagnostics`);
   const upload = entry.diagnostics.parentElement;
-  if (entry.editor) entry.previewVersion = 0;
+  entry.highlight = configureHighlights(entry.editor);
+  if (entry.preview) entry.previewVersion = 0;
 
   input.addEventListener('change', async () => {
     const file = input.files[0];
-    const selection = file ? { supported: !entry.editor || /\.mmd$/i.test(file.name) } : undefined;
+    const selection = file ? { supported: key === 'bpmn' || /\.mmd$/i.test(file.name) } : undefined;
     entry.selection = selection;
     filename.textContent = file ? `Selected: ${file.name}` : '';
 
-    if (entry.editor) {
+    if (entry.preview) {
       entry.previewVersion += 1;
       clearTimeout(entry.previewTimeout);
-      entry.editor.value = '';
       entry.preview.replaceChildren();
       entry.preview.classList.remove('preview-error');
-      entry.card.hidden = true;
-      upload.append(entry.diagnostics);
-      byId('editorsSection').hidden = editors.every((item) => item.card.hidden);
     }
+    entry.editor.value = '';
+    entry.card.hidden = true;
+    upload.append(entry.diagnostics);
+    byId('editorsSection').hidden = editors.every((item) => item.card.hidden);
     scheduleCheck();
     if (!file) return;
 
@@ -254,21 +313,24 @@ for (const [key, entry] of Object.entries(documents)) {
     }
     if (selection !== entry.selection) return;
 
-    if (entry.editor && selection.supported && !selection.error) {
+    if (selection.supported && !selection.error) {
       entry.editor.value = selection.text;
+      if (key === 'bpmn') selection.initialEditorValue = entry.editor.value;
       entry.card.hidden = false;
       entry.card.append(entry.diagnostics);
       byId('editorsSection').hidden = false;
-      renderMermaid(entry, entry.previewVersion);
+      if (entry.preview) renderMermaid(entry, entry.previewVersion);
     }
     if (selection.supported || selection.error) scheduleCheck();
     else sourceChanges.dispatchEvent(new Event('change'));
   });
 
-  entry.editor?.addEventListener('input', () => {
-    const version = ++entry.previewVersion;
-    clearTimeout(entry.previewTimeout);
-    entry.previewTimeout = setTimeout(() => renderMermaid(entry, version), EDIT_DELAY_MS);
+  entry.editor.addEventListener('input', () => {
+    if (entry.preview) {
+      const version = ++entry.previewVersion;
+      clearTimeout(entry.previewTimeout);
+      entry.previewTimeout = setTimeout(() => renderMermaid(entry, version), EDIT_DELAY_MS);
+    }
     scheduleCheck(EDIT_DELAY_MS);
   });
 }

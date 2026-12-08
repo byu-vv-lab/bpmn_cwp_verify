@@ -180,7 +180,7 @@ class BrowserSmoke(unittest.TestCase):
                 timeout=30_000,
             )
 
-        self.upload("state", "invalid.mmd", "classDiagram\n class {\n")
+        self.upload("state", "invalid.mmd", "")
         expect(self.diagnostics("state").locator("p")).to_have_text(
             ["Syntax failed", "Typecheck incomplete"]
         )
@@ -189,7 +189,11 @@ class BrowserSmoke(unittest.TestCase):
                 "Typecheck skipped (State is invalid)"
             )
 
+        state_marker = self.page.locator("#stateMmdContainer .editor-error-point")
+        expect(state_marker).to_have_count(1)
+        expect(state_marker).to_have_css("width", "2px")
         self.edit("stateMmdText", self.fixture("state.mmd"))
+        expect(state_marker).to_have_count(0)
         self.expect_passes()
 
         cwp = (
@@ -201,6 +205,10 @@ class BrowserSmoke(unittest.TestCase):
         expect(self.diagnostics("cwp").locator("p")).to_have_text(
             ["Syntax failed", "Typecheck incomplete"]
         )
+        marker = self.page.locator("#mmdContainer .editor-error-mark")
+        expect(marker).to_have_count(1)
+        expect(marker).to_be_visible()
+        self.assertGreater(marker.bounding_box()["width"], 2)
         self.diagnostics("cwp").get_by_role("button", name="Line 9, column 31").click()
         editor = self.page.locator("#mmdText")
         expect(editor).to_be_focused()
@@ -210,8 +218,11 @@ class BrowserSmoke(unittest.TestCase):
             [start, start + 1],
         )
 
-        bpmn = self.fixture("test_bpmn.bpmn").replace("x &#62; 5", "x + true")
-        self.upload("bpmn", "error.bpmn", bpmn)
+        bpmn_editor = self.page.get_by_role("textbox", name="Editable BPMN XML source")
+        marker = self.page.locator("#bpmnContainer .editor-error-mark")
+        bpmn = self.fixture("test_bpmn.bpmn")
+        expect(bpmn_editor).to_have_value(bpmn)
+        self.edit("bpmnText", bpmn.replace("x &#62; 5", "x + true"))
         expect(self.diagnostics("bpmn").locator("p")).to_have_text(
             ["Syntax passed", "Typecheck failed"]
         )
@@ -219,28 +230,97 @@ class BrowserSmoke(unittest.TestCase):
             self.diagnostics("bpmn").locator('[data-code="FlowExpressionError"]')
         ).to_contain_text("cannot be computed")
         expect(self.diagnostics("bpmn")).to_contain_text("Line 18, column 37")
+        expect(marker).to_have_class("editor-error-mark editor-error-point")
 
-        # The emoji precedes the error on the same line, after a CRLF.
-        xml = (
-            self.fixture("test_bpmn.bpmn")
-            .replace('name="x &#62; 5"', 'data-label="😀" name="1 + &#41;"')
-            .replace("\n", "\r\n")
-        )
-        self.upload("bpmn", "range.xml", xml)
+        # The emoji precedes the error on the same line in a CRLF upload.
+        xml = bpmn.replace('name="x &#62; 5"', 'data-label="😀" name="1 + &#41;"')
+        uploaded_xml = xml.replace("\n", "\r\n")
+        self.upload("bpmn", "range.xml", uploaded_xml)
+        expect(bpmn_editor).to_have_value(xml)
         expect(self.diagnostics("bpmn").locator("p")).to_have_text(
             ["Syntax failed", "Typecheck incomplete"]
         )
-        lines = xml.split("&#41;")[0].split("\r\n")
+        expect(marker).to_have_count(1)
+        self.assertGreater(marker.bounding_box()["width"], 2)
+        prefix = xml.split("&#41;")[0]
+        lines = prefix.split("\n")
         column = len(lines[-1].encode("utf-16-le")) // 2 + 1
-        expect(self.diagnostics("bpmn")).to_contain_text(
-            f"Line {len(lines)}, column {column}"
+        self.diagnostics("bpmn").get_by_role(
+            "button", name=f"Line {len(lines)}, column {column}"
+        ).click()
+        expect(bpmn_editor).to_be_focused()
+        start = len(prefix.encode("utf-16-le")) // 2
+        self.assertEqual(
+            bpmn_editor.evaluate(
+                "(editor) => [editor.selectionStart, editor.selectionEnd]"
+            ),
+            [start, start + len("&#41;")],
         )
         self.assertEqual(self.posts, [])
 
         self.run_verification()
-        self.assertEqual(
-            self.posts, [{"state": self.fixture("state.mmd"), "cwp": cwp, "bpmn": xml}]
+        expected = {
+            "state": self.fixture("state.mmd"),
+            "cwp": cwp,
+            "bpmn": uploaded_xml,
+        }
+        self.assertEqual(self.posts, [expected])
+
+        updated = xml.replace("1 + &#41;", "x &#62; 5")
+        self.edit("bpmnText", updated)
+        expect(marker).to_have_count(0)
+        expect(self.diagnostics("bpmn").locator("p")).to_have_text(
+            ["Syntax passed", "Typecheck passed"]
         )
+        self.run_verification()
+        self.assertEqual(self.posts, [expected, {**expected, "bpmn": updated}])
+
+    def test_highlights_follow_editor_scroll_and_resize(self) -> None:
+        self.page.goto(self.url)
+        self.upload("state", "state.mmd")
+        cwp = (
+            self.fixture("cwp.mmd")
+            .replace(
+                "stateDiagram-v2\n",
+                "stateDiagram-v2\n    %% "
+                + "long comment " * 30
+                + "\n"
+                + "    %% scrolling\n" * 18,
+            )
+            .replace("x <= 5", "x + )")
+        )
+        self.upload("cwp", "long.mmd", cwp)
+        marker = self.page.locator("#mmdContainer .editor-error-mark")
+        expect(marker).to_have_count(1, timeout=30_000)
+        original_top = marker.evaluate("(mark) => parseFloat(mark.style.top)")
+
+        self.page.set_viewport_size({"width": 430, "height": 800})
+        self.page.wait_for_function(
+            """(originalTop) => parseFloat(
+                document.querySelector('#mmdContainer .editor-error-mark').style.top
+            ) > originalTop""",
+            arg=original_top,
+        )
+
+        editor = self.page.locator("#mmdText")
+        editor.evaluate("(editor) => { editor.scrollTop = editor.scrollHeight; }")
+        self.page.wait_for_function("""
+            () => {
+                const layer = document.querySelector('#mmdContainer .editor-highlight-layer');
+                const mark = layer.querySelector('.editor-error-mark').getBoundingClientRect();
+                const viewport = layer.getBoundingClientRect();
+                return mark.top >= viewport.top && mark.bottom <= viewport.bottom;
+            }
+        """)
+        heights = editor.evaluate("""editor => [
+            editor.scrollHeight,
+            editor.previousElementSibling.firstElementChild.offsetHeight,
+        ]""")
+        self.assertAlmostEqual(heights[0], heights[1], delta=1)
+
+        self.upload("cwp", "cwp.mmd")
+        expect(marker).to_have_count(0)
+        expect(self.diagnostics("cwp")).to_contain_text("Typecheck passed")
 
     def test_rapid_edits_and_replaced_upload(self) -> None:
         self.page.add_init_script(HOLD_WORKER_RESULTS + HOLD_FILE_READ)
