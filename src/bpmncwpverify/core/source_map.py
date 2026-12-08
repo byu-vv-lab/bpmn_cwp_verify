@@ -15,10 +15,11 @@ def locate_parse_error(error: Error, exception: Exception) -> Error:
     return error
 
 
-def location_at(source: str, offset: int) -> SourceLocation:
+def location_at(source: str, offset: int, length: int = 0) -> SourceLocation:
     return SourceLocation(
         source.count("\n", 0, offset) + 1,
         offset - source.rfind("\n", 0, offset),
+        length,
     )
 
 
@@ -98,7 +99,9 @@ class ExpressionSource:
             return error
         starts = [0] + [i + 1 for i, char in enumerate(self.text) if char == "\n"]
         offset = starts[location.line - 1] + location.column - 1
-        error.location = location_at(self.source, self.offsets[offset])
+        start = self.offsets[offset]
+        end = self.offsets[offset + location.length]
+        error.location = location_at(self.source, start, end - start)
         return error
 
 

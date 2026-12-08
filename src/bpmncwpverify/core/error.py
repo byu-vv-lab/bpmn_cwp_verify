@@ -12,6 +12,7 @@ from returns.maybe import Maybe, Some
 class SourceLocation:
     line: int
     column: int
+    length: int = 0
 
 
 class Error:

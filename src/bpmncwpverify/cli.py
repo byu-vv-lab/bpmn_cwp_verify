@@ -17,7 +17,7 @@ from bpmncwpverify.core.cbmc import (
     CbmcVerificationReport,
     verify_with_cbmc,
 )
-from bpmncwpverify.core.checking import Diagnostic, check_sources
+from bpmncwpverify.core.checking import Diagnostic, check_documents, check_sources
 from bpmncwpverify.core.cwp import Cwp
 from bpmncwpverify.core.error import (
     Error,
@@ -85,7 +85,7 @@ def _get_argument_parser(*, check_only: bool = False) -> "argparse.ArgumentParse
             "--bpmn", dest="bpmn_option", metavar="FILE", help="BPMN XML file to check"
         )
         argument_parser.add_argument(
-            "--json", action="store_true", help="Print diagnostics as a JSON array"
+            "--json", action="store_true", help="Print document check results as JSON"
         )
         return argument_parser
 
@@ -353,7 +353,7 @@ def check() -> int:
     except Exception as exc:
         diagnostic = Diagnostic.internal_error("check", exc)
         if args.json:
-            print(json.dumps([diagnostic.to_dict()]))
+            print(json.dumps({"documents": check_documents({"check": diagnostic})}))
         else:
             print(f"check: {diagnostic.error_class}: {diagnostic.error_message}")
         return 1
@@ -366,28 +366,30 @@ def _run_check(args: argparse.Namespace) -> int:
         "bpmn": args.bpmn_file,
     }
     sources: dict[str, str] = {}
+    file_errors: dict[str, Diagnostic] = {}
     for source, path in source_paths.items():
         if path is None:
             continue
-        result = read_file_as_string(path)
+        result = read_file_as_string(path, newline="" if args.json else None)
         if not is_successful(result):
             error = unsafe_perform_io(result.failure())
             if args.json:
-                print(json.dumps([Diagnostic.from_error(source, error).to_dict()]))
-            else:
-                print(get_error_message(error))
+                file_errors[source] = Diagnostic.from_error(source, error)
+                continue
+            print(get_error_message(error))
             return 1
         sources[source] = unsafe_perform_io(result.unwrap())
+
+    if args.json:
+        documents = check_documents({**sources, **file_errors})
+        print(json.dumps({"documents": documents}))
+        return int(any(document["diagnostics"] for document in documents.values()))
 
     diagnostics = check_sources(
         state_source=sources.get("state"),
         cwp_source=sources.get("cwp"),
         bpmn_source=sources.get("bpmn"),
     )
-    if args.json:
-        print(json.dumps([diagnostic.to_dict() for diagnostic in diagnostics]))
-        return 1 if diagnostics else 0
-
     for diagnostic in diagnostics:
         path = source_paths[diagnostic.source]
         position = ""

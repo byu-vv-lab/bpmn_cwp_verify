@@ -150,7 +150,12 @@ class ThrowingErrorListener(ErrorListener):  # type: ignore[misc]
         """
         msg = f"line {line}:{column + 1} {msg}"
         exception = ParseCancellationException(msg)
-        setattr(exception, "location", SourceLocation(line, column + 1))
+        length = (
+            max(0, offendingSymbol.stop - offendingSymbol.start + 1)
+            if offendingSymbol is not None
+            else 0
+        )
+        setattr(exception, "location", SourceLocation(line, column + 1, length))
         raise exception
 
 

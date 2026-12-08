@@ -118,11 +118,18 @@ def test_missing_source_file_returns_failure(source_files, run_check, source):
 
 
 @pytest.mark.parametrize("state_args", [(), ("state",)])
-def test_json_success_returns_empty_array(run_check, state_args):
+def test_json_success_reports_checks_per_document(run_check, state_args):
     status, output = run_check("--json", *state_args, "--cwp", "cwp")
 
     assert status == 0
-    assert json.loads(output.out) == []
+    documents = json.loads(output.out)["documents"]
+    assert documents.keys() == {"cwp", *state_args}
+    assert documents["cwp"] == {
+        "syntax": "passed",
+        "typecheck": "passed" if state_args else "skipped",
+        "skipReason": None if state_args else "missing_state",
+        "diagnostics": [],
+    }
     assert output.err == ""
 
 
@@ -133,29 +140,70 @@ def test_json_reports_diagnostics_for_multiple_sources(source_files, run_check):
     status, output = run_check("--json", "state", "cwp", "bpmn")
 
     assert status == 1
-    cwp, bpmn = json.loads(output.out)
-    fields = {"source", "error_class", "error_message", "line", "col"}
-    assert cwp.keys() == bpmn.keys() == fields
-    assert (cwp["source"], cwp["error_class"]) == ("cwp", "UnassignedVariableError")
-    assert "variable x was never assigned" in cwp["error_message"]
-    assert cwp["line"] is None and cwp["col"] is None
-    assert (bpmn["source"], bpmn["error_class"]) == ("bpmn", "FlowExpressionError")
-    assert "cannot be computed" in bpmn["error_message"]
-    assert (bpmn["line"], bpmn["col"]) == (18, 37)
+    documents = json.loads(output.out)["documents"]
+    assert documents["state"]["typecheck"] == "passed"
+    (cwp,) = documents["cwp"]["diagnostics"]
+    (bpmn,) = documents["bpmn"]["diagnostics"]
+    assert cwp.keys() == bpmn.keys() == {"code", "message", "range"}
+    assert cwp["code"] == "UnassignedVariableError"
+    assert "variable x was never assigned" in cwp["message"]
+    assert cwp["range"] is None
+    assert (documents["bpmn"]["syntax"], documents["bpmn"]["typecheck"]) == (
+        "passed",
+        "failed",
+    )
+    assert bpmn["code"] == "FlowExpressionError"
+    assert "cannot be computed" in bpmn["message"]
+    offset = source_files["bpmn"].read_text().index("x + true")
+    assert bpmn["range"] == {"start": offset, "end": offset}
     assert output.err == ""
 
 
-def test_json_reports_missing_file(source_files, run_check):
-    source_files["bpmn"].unlink()
+def test_json_reports_missing_file_and_checks_other_inputs(source_files, run_check):
+    source_files["state"].unlink()
 
-    status, output = run_check("--json", "--bpmn", "bpmn")
+    status, output = run_check("--json", "state", "--bpmn", "bpmn")
 
     assert status == 1
-    (diagnostic,) = json.loads(output.out)
-    assert diagnostic["source"] == "bpmn"
-    assert diagnostic["error_class"] == "FileReadFileError"
-    assert str(source_files["bpmn"]) in diagnostic["error_message"]
-    assert diagnostic["line"] is None and diagnostic["col"] is None
+    documents = json.loads(output.out)["documents"]
+    state = documents["state"]
+    assert (state["syntax"], state["typecheck"]) == ("incomplete", "incomplete")
+    (diagnostic,) = state["diagnostics"]
+    assert diagnostic["code"] == "FileReadFileError"
+    assert str(source_files["state"]) in diagnostic["message"]
+    assert diagnostic["range"] is None
+    assert documents["bpmn"]["syntax"] == "passed"
+    assert documents["bpmn"]["typecheck"] == "skipped"
+    assert documents["bpmn"]["skipReason"] == "invalid_state"
+    assert output.err == ""
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\r"])
+def test_json_reports_utf16_ranges_in_original_text(source_files, run_check, newline):
+    bpmn = (
+        f'<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">{newline}'
+        '<process><sequenceFlow id="😀" name="1 + &#41;"/>'
+        '<sequenceFlow name="2 +"/></process></definitions>'
+    )
+    source_files["bpmn"].write_bytes(bpmn.encode("utf-8"))
+    source_files["state"].write_text("")
+
+    status, output = run_check("--json", "state", "--bpmn", "bpmn")
+
+    assert status == 1
+    documents = json.loads(output.out)["documents"]
+    assert documents["state"]["syntax"] == "failed"
+    assert documents["state"]["diagnostics"][0]["range"] == {"start": 0, "end": 0}
+    assert documents["bpmn"]["syntax"] == "failed"
+    assert documents["bpmn"]["skipReason"] == "invalid_state"
+    diagnostics = documents["bpmn"]["diagnostics"]
+    assert [error["code"] for error in diagnostics] == ["ExpressionParseError"] * 2
+    token = bpmn.index("&#41;") + 1  # The emoji occupies two UTF-16 code units.
+    eof = bpmn.index('2 +"') + len("2 +") + 1
+    assert [error["range"] for error in diagnostics] == [
+        {"start": token, "end": token + len("&#41;")},
+        {"start": eof, "end": eof},
+    ]
     assert output.err == ""
 
 
@@ -350,12 +398,12 @@ def test_check_reports_multiple_state_declaration_errors(source_files, run_check
     status, output = run_check("--json", "state")
 
     assert status == 1
-    assert [
-        (error["source"], error["error_class"], error["line"], error["col"])
-        for error in json.loads(output.out)
-    ] == [
-        ("state", "StateMultipleDefinitionError", 4, 7),
-        ("state", "StateMultipleDefinitionError", 5, 7),
+    state = json.loads(output.out)["documents"]["state"]
+    text = source_files["state"].read_text()
+    assert (state["syntax"], state["typecheck"]) == ("passed", "failed")
+    assert [(error["code"], error["range"]) for error in state["diagnostics"]] == [
+        ("StateMultipleDefinitionError", {"start": offset, "end": offset})
+        for offset in (text.rindex("class x") + 6, text.rindex("class y") + 6)
     ]
     assert output.err == ""
 
@@ -384,12 +432,15 @@ def test_check_reports_bpmn_behavior_and_guard_errors(source_files, run_check):
     status, output = run_check("--json", "state", "--bpmn", "bpmn")
 
     assert status == 1
-    assert [
-        (error["source"], error["error_class"], error["line"], error["col"])
-        for error in json.loads(output.out)
-    ] == [
-        ("bpmn", "TypingAssignCompatabilityError", 9, 22),
-        ("bpmn", "FlowExpressionError", 14, 37),
+    diagnostics = json.loads(output.out)["documents"]["bpmn"]["diagnostics"]
+    text = source_files["bpmn"].read_text()
+    assert [error["code"] for error in diagnostics] == [
+        "TypingAssignCompatabilityError",
+        "FlowExpressionError",
+    ]
+    assert [error["range"] for error in diagnostics] == [
+        {"start": offset, "end": offset}
+        for offset in (text.index("(x, [x], true)"), text.index("x + true"))
     ]
     assert output.err == ""
 

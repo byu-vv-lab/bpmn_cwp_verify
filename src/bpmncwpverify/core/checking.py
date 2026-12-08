@@ -1,6 +1,7 @@
-from collections.abc import Generator
+import re
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from xml.etree.ElementTree import Element, ParseError
 
 from antlr4 import ParseTreeWalker
@@ -20,7 +21,9 @@ from bpmncwpverify.core.error import (
     CwpSyntaxError,
     Error,
     ErrorException,
+    ExpressionParseError,
     FileXmlParseError,
+    StateSyntaxError,
     get_error_location,
     get_error_message,
 )
@@ -40,12 +43,17 @@ class Diagnostic:
         error_message: str,
         line: int | None = None,
         col: int | None = None,
+        *,
+        length: int = 0,
+        syntax_error: bool = False,
     ):
         self.source = source
         self.error_class = error_class
         self.error_message = error_message
         self.line = line
         self.col = col
+        self.length = length
+        self.syntax_error = syntax_error
 
     def to_dict(self) -> dict[str, str | int | None]:
         return {
@@ -57,7 +65,9 @@ class Diagnostic:
         }
 
     @classmethod
-    def from_error(cls, source: str, error: Error) -> "Diagnostic":
+    def from_error(
+        cls, source: str, error: Error, *, syntax_error: bool = False
+    ) -> "Diagnostic":
         error_class = error.__class__.__name__
         error_message = get_error_message(error)
         location = get_error_location(error)
@@ -67,6 +77,15 @@ class Diagnostic:
             error_message,
             line=location.line if location else None,
             col=location.column if location else None,
+            length=location.length if location else 0,
+            syntax_error=syntax_error
+            or isinstance(
+                error,
+                StateSyntaxError
+                | CwpSyntaxError
+                | ExpressionParseError
+                | FileXmlParseError,
+            ),
         )
 
     @classmethod
@@ -215,7 +234,9 @@ def check_sources(
                         root.tag, "Expected a BPMN definitions root element"
                     )
                     root_error.location = sources.location(root)
-                    source_errors.append(Diagnostic.from_error("bpmn", root_error))
+                    source_errors.append(
+                        Diagnostic.from_error("bpmn", root_error, syntax_error=True)
+                    )
                     return source_errors
 
                 if cur_state is None:
@@ -235,3 +256,93 @@ def check_sources(
                         )
 
     return source_errors
+
+
+class EditorDiagnostic(TypedDict):
+    code: str
+    message: str
+    range: dict[str, int] | None
+
+
+class DocumentCheck(TypedDict):
+    syntax: str
+    typecheck: str
+    skipReason: str | None
+    diagnostics: list[EditorDiagnostic]
+
+
+def _editor_diagnostics(text: str, errors: list[Diagnostic]) -> list[EditorDiagnostic]:
+    starts = [0] + [match.end() for match in re.finditer(r"\r\n?|\n", text)]
+    diagnostics: list[EditorDiagnostic] = []
+    for error in errors:
+        span = None
+        if (
+            error.line is not None
+            and error.col is not None
+            and error.line <= len(starts)
+        ):
+            start = starts[error.line - 1] + error.col - 1
+            end = start + error.length
+            if 0 <= start <= end <= len(text):
+                offset = len(text[:start].encode("utf-16-le", "surrogatepass")) // 2
+                length = len(text[start:end].encode("utf-16-le", "surrogatepass")) // 2
+                span = {"start": offset, "end": offset + length}
+        diagnostics.append(
+            {"code": error.error_class, "message": error.error_message, "range": span}
+        )
+    return diagnostics
+
+
+def check_documents(
+    sources: Mapping[str, str | Diagnostic],
+) -> dict[str, DocumentCheck]:
+    """Report the outcome for each input, including files that could not be read."""
+    # Normalize lone CRs for the parsers while keeping original character offsets.
+    texts = {
+        source: re.sub(r"\r(?!\n)", "\n", text)
+        for source, text in sources.items()
+        if isinstance(text, str)
+    }
+    errors = (
+        check_sources(texts.get("state"), texts.get("cwp"), texts.get("bpmn"))
+        if texts
+        else []
+    )
+    state_skip = None
+    if "state" not in sources:
+        state_skip = "missing_state"
+    elif "state" not in texts or any(error.source == "state" for error in errors):
+        state_skip = "invalid_state"
+
+    documents: dict[str, DocumentCheck] = {}
+    for source, text in sources.items():
+        source_errors = (
+            [text]
+            if isinstance(text, Diagnostic)
+            else [error for error in errors if error.source == source]
+        )
+        syntax = "passed"
+        if isinstance(text, Diagnostic) or any(
+            error.error_class == "InternalCheckError" for error in source_errors
+        ):
+            syntax = "incomplete"
+        elif any(error.syntax_error for error in source_errors):
+            syntax = "failed"
+
+        skip_reason = state_skip if source in texts and source != "state" else None
+        if skip_reason:
+            typecheck = "skipped"
+        elif syntax != "passed":
+            typecheck = "incomplete"
+        else:
+            typecheck = "failed" if source_errors else "passed"
+
+        documents[source] = {
+            "syntax": syntax,
+            "typecheck": typecheck,
+            "skipReason": skip_reason,
+            "diagnostics": _editor_diagnostics(texts.get(source, ""), source_errors)
+            if source_errors
+            else [],
+        }
+    return documents
