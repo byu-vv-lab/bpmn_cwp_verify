@@ -55,6 +55,17 @@
     }
     input[type="file"]::file-selector-button:hover { background: #f0f4fa; }
     .file-name { min-height: 20px; overflow: hidden; margin: 10px 0 0; color: var(--green); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
+    .diagnostics { margin-top: 10px; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+    .diagnostics p { margin: 4px 0; }
+    .diagnostics ul { margin: 6px 0 0; padding-left: 1.2em; }
+    .diagnostics li + li { margin-top: 5px; }
+    .diagnostics li { color: var(--ink); white-space: pre-line; }
+    .diagnostics [data-status="failed"], #checkerStatus { color: var(--red); }
+    .diagnostics [data-status="passed"] { color: var(--green); }
+    .diagnostic-location, #retryChecker {
+      padding: 0; border: 0; background: none; color: var(--blue); text-decoration: underline; cursor: pointer;
+    }
+    .checker-message { margin-top: 18px; font-size: .9rem; }
     .editor-section { margin-top: 28px; }
     .editor-card { margin: 0 0 16px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
     .editor-card h3 { margin: 0; font-size: 1rem; }
@@ -130,24 +141,32 @@
         <div class="upload-grid">
           <div class="upload-card">
             <label for="bpmnData">BPMN diagram <span aria-hidden="true">*</span></label>
-            <p class="hint">The process model to verify.</p>
-            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName">
+            <p class="hint">Upload the process model as BPMN XML.</p>
+            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName bpmnDiagnostics">
             <p class="file-name" id="bpmnFileName" aria-live="polite"></p>
+            <div class="diagnostics" id="bpmnDiagnostics" aria-live="polite"></div>
           </div>
           <div class="upload-card">
             <label for="cwpData">CWP file <span aria-hidden="true">*</span></label>
-            <p class="hint">A <code>.mmd</code> file can be edited and previewed below.</p>
-            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName">
+            <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy CWP XML.</p>
+            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName cwpDiagnostics">
             <p class="file-name" id="cwpFileName" aria-live="polite"></p>
+            <div class="diagnostics" id="cwpDiagnostics" aria-live="polite"></div>
           </div>
           <div class="upload-card">
             <label for="stateData">State file <span aria-hidden="true">*</span></label>
-            <p class="hint">A <code>.mmd</code> file can be edited and previewed below.</p>
-            <input type="file" id="stateData" name="stateData" required aria-describedby="stateFileName">
+            <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy State text.</p>
+            <input type="file" id="stateData" name="stateData" required aria-describedby="stateFileName stateDiagnostics">
             <p class="file-name" id="stateFileName" aria-live="polite"></p>
+            <div class="diagnostics" id="stateDiagnostics" aria-live="polite"></div>
           </div>
         </div>
       </section>
+
+      <div class="checker-message" id="checkerMessage" hidden>
+        <span id="checkerStatus" role="status"></span>
+        <button id="retryChecker" type="button">Retry local checks</button>
+      </div>
 
       <section id="editorsSection" class="editor-section" aria-labelledby="editorsHeading" hidden>
         <div class="section-heading">
@@ -174,7 +193,7 @@
 
       <div class="actions">
         <button class="primary-button" id="submitButton" type="submit"><span aria-hidden="true">▶</span> Run verification</button>
-        <span class="actions-note">All three files are required.</span>
+        <span class="actions-note">Local checks are advisory. Verification sends all three files to Lambda.</span>
       </div>
     </form>
 
@@ -190,160 +209,6 @@
     </section>
   </main>
 
-  <script>
-    const editorConfigs = [
-      { inputId: 'cwpData', containerId: 'mmdContainer', textId: 'mmdText', previewId: 'mermaidPreview', renderId: 'cwpMermaidGraph', nameId: 'cwpFileName' },
-      { inputId: 'stateData', containerId: 'stateMmdContainer', textId: 'stateMmdText', previewId: 'stateMermaidPreview', renderId: 'stateMermaidGraph', nameId: 'stateFileName' },
-    ];
-
-    let mermaidLoadPromise;
-
-    function loadMermaid() {
-      if (window.mermaid) return Promise.resolve(window.mermaid);
-      if (mermaidLoadPromise) return mermaidLoadPromise;
-
-      mermaidLoadPromise = new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        const timeout = setTimeout(() => reject(new Error('Loading Mermaid timed out. Check your internet connection.')), 12000);
-        script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.13/dist/mermaid.min.js';
-        script.async = true;
-        script.onload = () => {
-          clearTimeout(timeout);
-          if (!window.mermaid) return reject(new Error('Mermaid did not start correctly.'));
-          window.mermaid.initialize({ startOnLoad: false });
-          resolve(window.mermaid);
-        };
-        script.onerror = () => {
-          clearTimeout(timeout);
-          reject(new Error('Could not load Mermaid. Check your internet connection.'));
-        };
-        document.head.appendChild(script);
-      });
-
-      return mermaidLoadPromise;
-    }
-
-    async function renderMermaid(textareaId, previewId, renderId) {
-      const text = document.getElementById(textareaId).value.trim();
-      const preview = document.getElementById(previewId);
-      if (!text) {
-        preview.textContent = 'Add Mermaid source to see a preview.';
-        preview.classList.remove('preview-error');
-        return;
-      }
-      try {
-        const mermaid = await loadMermaid();
-        const { svg } = await mermaid.render(renderId, text);
-        preview.innerHTML = svg;
-        preview.classList.remove('preview-error');
-      } catch (error) {
-        preview.textContent = `Could not render this diagram: ${error.message}`;
-        preview.classList.add('preview-error');
-      }
-    }
-
-    function configureMmdUpload(config) {
-      const input = document.getElementById(config.inputId);
-      const container = document.getElementById(config.containerId);
-      const textArea = document.getElementById(config.textId);
-      const fileName = document.getElementById(config.nameId);
-      let renderTimeout;
-
-      input.addEventListener('change', async function () {
-        const file = this.files[0];
-        fileName.textContent = file ? `Selected: ${file.name}` : '';
-        if (file && file.name.toLowerCase().endsWith('.mmd')) {
-          textArea.value = await file.text();
-          container.hidden = false;
-          document.getElementById('editorsSection').hidden = false;
-          renderMermaid(config.textId, config.previewId, config.renderId);
-        } else {
-          container.hidden = true;
-          textArea.value = '';
-          document.getElementById(config.previewId).textContent = '';
-          document.getElementById('editorsSection').hidden = editorConfigs.every((item) => document.getElementById(item.containerId).hidden);
-        }
-      });
-
-      textArea.addEventListener('input', function () {
-        clearTimeout(renderTimeout);
-        renderTimeout = setTimeout(() => renderMermaid(config.textId, config.previewId, config.renderId), 350);
-      });
-    }
-
-    editorConfigs.forEach(configureMmdUpload);
-
-    document.getElementById('bpmnData').addEventListener('change', function () {
-      document.getElementById('bpmnFileName').textContent = this.files[0] ? `Selected: ${this.files[0].name}` : '';
-    });
-
-    function populateSpinReport(report) {
-      const container = document.getElementById('spinReport');
-      container.textContent = report || '';
-      container.hidden = false;
-      document.getElementById('promelaLink').hidden = false;
-    }
-
-    const savedReport = localStorage.getItem('spinReport');
-    if (savedReport) populateSpinReport(savedReport);
-
-    document.getElementById('lambdaForm').addEventListener('submit', async function (event) {
-      event.preventDefault();
-      const bpmnData = document.getElementById('bpmnData').files[0];
-      const cwpData = document.getElementById('cwpData').files[0];
-      const stateData = document.getElementById('stateData').files[0];
-      const statusContainer = document.getElementById('statusContainer');
-      const submitButton = document.getElementById('submitButton');
-      const lambdaUrl = 'https://iatjgvm4gt75bw4qwbz7l3bihq0irdns.lambda-url.us-east-1.on.aws/';
-
-      statusContainer.textContent = 'Running verification…';
-      statusContainer.dataset.state = 'loading';
-      submitButton.disabled = true;
-      submitButton.innerHTML = '<span aria-hidden="true">⏳</span> Verifying…';
-      document.getElementById('spinReport').hidden = true;
-
-      const fileToString = async (file) => file ? file.text() : null;
-
-      try {
-        const isMmd = cwpData && cwpData.name.toLowerCase().endsWith('.mmd');
-        const isStateMmd = stateData && stateData.name.toLowerCase().endsWith('.mmd');
-        const payload = {
-          state: isStateMmd ? document.getElementById('stateMmdText').value : await fileToString(stateData),
-          cwp: isMmd ? document.getElementById('mmdText').value : await fileToString(cwpData),
-          bpmn: await fileToString(bpmnData),
-        };
-
-        const response = await fetch(lambdaUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-
-        if (!response.ok) {
-          let detail = `HTTP ${response.status}`;
-          try {
-            const body = await response.json();
-            if (body.error) detail = body.error;
-          } catch (_) { /* Keep the HTTP status when the response is not JSON. */ }
-          throw new Error(detail);
-        }
-
-        const result = await response.json();
-        const report = result.spin_report || '';
-        populateSpinReport(report);
-        if (result.promela !== undefined) localStorage.setItem('promela', result.promela);
-        localStorage.setItem('spinReport', report);
-        statusContainer.textContent = 'Verification complete. Your report is below.';
-        statusContainer.dataset.state = 'success';
-      } catch (error) {
-        console.error('Error calling Lambda:', error);
-        statusContainer.textContent = `We couldn’t complete the verification: ${error.message}`;
-        statusContainer.dataset.state = 'error';
-      } finally {
-        submitButton.disabled = false;
-        submitButton.innerHTML = '<span aria-hidden="true">▶</span> Run verification';
-      }
-    });
-  </script>
+  <script src="app.js" defer></script>
 </body>
 </html>

@@ -1,0 +1,14 @@
+# Pure-Python runtime dependencies of bpmncwpverify.core.checking.
+# Include transitive imports because the browser installs just these wheels.
+antlr4-python3-runtime==4.13.2
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+defusedxml==0.7.1
+graphviz==0.21
+idna==3.21
+requests==2.34.2
+returns==0.27.0
+soupsieve==4.1.4
+typing-extensions==4.16.0
+urllib3==2.8.0

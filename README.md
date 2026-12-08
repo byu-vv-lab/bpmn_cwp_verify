@@ -77,12 +77,48 @@ For manual deployment from a local AWS CLI profile, Lambda settings, IAM setup, 
 
 If you need to deploy in other environments or need more deployment guidance, please open an issue or contribute your experience to the documentation.
 
-### Mermaid File Upload and Live Rendering
-  * Users can upload a .mmd file from the main page (mainPage.html) to see live rendering of Mermaid diagrams
-  * When a CWP file with .mmd extension is uploaded, the interface automatically shows a textarea for Mermaid source code and displays a real-time preview
-  * The Mermaid rendering updates as users type with a 500ms delay for performance
-  * This feature allows users to visualize their CWP models in real-time without needing to submit the form
-  * You can also see the frontend yourself using the "go live" button in the bottom right of vs code while on the mainpage.html file
+### Build and serve the web frontend
+
+From the repository root, use Python 3.12 or newer with pip. The build downloads
+Pyodide 314.0.8 and the pinned checker wheels, builds this checkout's project
+wheel, and writes the complete static site to `dist/web`.
+
+```sh
+python scripts/build_web.py
+python -m http.server 3000 --bind 127.0.0.1 --directory dist/web
+```
+
+Open <http://127.0.0.1:3000/>. For static hosting, publish the contents of
+`dist/web` together, including the `checker` directory. Serve `.mjs` files as
+JavaScript and `.wasm` as `application/wasm`. The relative asset paths also work
+under a site subdirectory. Rebuild the bundle whenever the frontend or checker
+changes. [Pyodide deployment guide](https://pyodide.org/en/314.0.8/usage/downloading-and-deploying.html)
+
+Upload Mermaid State or CWP (`.mmd`) to edit the source and see a live preview.
+The browser checks both Mermaid documents and BPMN XML on upload and 350 ms after
+edits stop. CWP and BPMN typechecking requires a valid Mermaid State definition.
+Select a diagnostic's location to jump to the corresponding source in a Mermaid
+editor. BPMN diagnostics show the line and column when available. The checker
+runs in a local worker with bundled assets. Mermaid previews load their renderer
+separately from a CDN. [Pyodide worker guide](https://pyodide.org/en/314.0.8/usage/webworker.html)
+
+Local diagnostics are advisory. **Run verification** sends the latest source for
+all three files to Lambda, including supported legacy State text and CWP XML
+uploads. Use **Retry local checks** to restart a failed or timed-out worker.
+
+#### Browser smoke test
+
+Build the bundle first, then run the smoke suite with Playwright and Chromium.
+The suite serves the built site locally and intercepts Lambda submissions.
+
+```sh
+python -m pip install playwright==1.57.0
+python -m playwright install chromium
+python test/web/smoke.py -v
+```
+
+Set `CWP_CHROMIUM_EXECUTABLE` to use a compatible Chromium executable already
+installed on the machine.
 
 ## TODO
 

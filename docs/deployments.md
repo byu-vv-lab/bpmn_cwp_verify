@@ -211,7 +211,7 @@ base = pathlib.Path("test/resources/simple_example")
 state = (base / "state.txt").read_text()
 cwp = (base / "test_cwp.xml").read_text()
 bpmn = (base / "test_bpmn.bpmn").read_text()
-event = {"body": json.dumps({"files": [state, cwp, bpmn]})}
+event = {"body": json.dumps({"state": state, "cwp": cwp, "bpmn": bpmn})}
 print(json.dumps(event))
 PY
 )

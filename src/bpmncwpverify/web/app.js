@@ -1,0 +1,342 @@
+const byId = (id) => document.getElementById(id);
+const documents = {
+  bpmn: {},
+  cwp: { editor: byId('mmdText'), card: byId('mmdContainer'), preview: byId('mermaidPreview') },
+  state: { editor: byId('stateMmdText'), card: byId('stateMmdContainer'), preview: byId('stateMermaidPreview') },
+};
+const editors = Object.values(documents).filter((entry) => entry.editor);
+const sourceChanges = new EventTarget();
+const EDIT_DELAY_MS = 350;
+const CHECK_TIMEOUT_MS = 30_000;
+
+let revision = 0;
+let debounce;
+let worker;
+let inFlight;
+let pending;
+let checkTimeout;
+let checkerFailure;
+let mermaidLoadPromise;
+
+function collectSources(localOnly) {
+  const sources = {};
+  let reading = false;
+  let readError;
+  for (const [key, entry] of Object.entries(documents)) {
+    const selection = entry.selection;
+    if (!selection || (localOnly && !selection.supported)) continue;
+
+    if (selection.error) {
+      readError ??= selection.error;
+    } else if (selection.text === undefined) {
+      reading = true;
+    } else {
+      sources[key] = selection.supported && entry.editor ? entry.editor.value : selection.text;
+    }
+  }
+  return { sources, reading, readError };
+}
+
+function scheduleCheck(delay = 0) {
+  revision += 1;
+  clearTimeout(debounce);
+  pending = undefined;
+  renderChecks();
+  sourceChanges.dispatchEvent(new Event('change'));
+
+  if (delay) debounce = setTimeout(queueCheck, delay);
+  else queueCheck();
+}
+
+function queueCheck() {
+  const { sources, reading } = collectSources(true);
+  if (reading || !Object.keys(sources).length) return;
+  pending = { id: revision, sources };
+  runPendingCheck();
+}
+
+function runPendingCheck() {
+  if (inFlight || !pending || checkerFailure) return;
+
+  try {
+    worker ??= startWorker();
+    inFlight = pending;
+    pending = undefined;
+    checkTimeout = setTimeout(() => checkerFailed('The local checker timed out.'), CHECK_TIMEOUT_MS);
+    worker.postMessage(inFlight);
+  } catch {
+    checkerFailed('The local checker could not start.');
+  }
+}
+
+function startWorker() {
+  const instance = new Worker(new URL('./checker-worker.mjs', document.baseURI), { type: 'module' });
+  instance.addEventListener('message', ({ data }) => {
+    if (instance !== worker || data.id !== inFlight?.id) return;
+    const completed = inFlight;
+    clearTimeout(checkTimeout);
+    inFlight = undefined;
+    if (data.error) {
+      checkerFailed(data.error.phase === 'startup'
+        ? 'The local checker could not load.'
+        : 'The local checker could not finish.');
+      return;
+    }
+    if (completed.id === revision) renderChecks(data.documents, completed.sources);
+    runPendingCheck();
+  });
+  instance.addEventListener('error', (event) => {
+    if (instance !== worker) return;
+    event.preventDefault();
+    checkerFailed('The local checker stopped unexpectedly.');
+  });
+  instance.addEventListener('messageerror', () => {
+    if (instance === worker) checkerFailed('The local checker returned an unreadable result.');
+  });
+  return instance;
+}
+
+function checkerFailed(message) {
+  clearTimeout(checkTimeout);
+  worker?.terminate();
+  worker = undefined;
+  inFlight = undefined;
+  checkerFailure = message;
+  renderChecks();
+}
+
+byId('retryChecker').addEventListener('click', () => {
+  checkerFailure = undefined;
+  scheduleCheck();
+});
+
+function renderChecks(results = {}, sources = {}) {
+  const hasSupportedSelection = Object.values(documents).some((entry) => entry.selection?.supported);
+  byId('checkerMessage').hidden = !checkerFailure || !hasSupportedSelection;
+  byId('checkerStatus').textContent = checkerFailure ?? '';
+
+  for (const [key, entry] of Object.entries(documents)) {
+    const { diagnostics, selection } = entry;
+    diagnostics.replaceChildren();
+    if (!selection) continue;
+
+    const result = results[key];
+    if (selection.error) addStatus(diagnostics, selection.error);
+    else if (!selection.supported) addStatus(diagnostics, 'Legacy format available for verification.');
+    else if (result) renderResult(entry, result, sources[key]);
+    else if (selection.text === undefined) addStatus(diagnostics, 'Reading file…');
+    else addStatus(diagnostics, checkerFailure ? 'Local checks unavailable.' : 'Checking locally…');
+  }
+}
+
+function addStatus(container, text, status) {
+  const message = document.createElement('p');
+  message.textContent = text;
+  if (status) message.dataset.status = status;
+  container.append(message);
+}
+
+function renderResult(entry, result, text) {
+  addStatus(entry.diagnostics, `Syntax ${result.syntax}`, result.syntax);
+
+  let typecheck = `Typecheck ${result.typecheck}`;
+  if (result.skipReason === 'invalid_state') typecheck += ' (State is invalid)';
+  else if (result.skipReason === 'missing_state') {
+    const state = documents.state.selection;
+    if (state?.error) typecheck += ' (the State file could not be read)';
+    else if (state && !state.supported) typecheck += ' (upload Mermaid State for local typechecking)';
+    else typecheck += ' (upload a Mermaid State file)';
+  }
+  addStatus(entry.diagnostics, typecheck, result.typecheck);
+
+  if (!result.diagnostics.length) return;
+  const list = document.createElement('ul');
+  for (const diagnostic of result.diagnostics) {
+    const item = document.createElement('li');
+    item.dataset.code = diagnostic.code;
+    if (diagnostic.range) {
+      const { start, end } = diagnostic.range;
+      const lines = text.slice(0, start).split(/\r\n?|\n/);
+      const position = `Line ${lines.length}, column ${lines.at(-1).length + 1}`;
+      const location = document.createElement(entry.editor ? 'button' : 'span');
+      location.textContent = position;
+      if (entry.editor) {
+        location.type = 'button';
+        location.className = 'diagnostic-location';
+        location.addEventListener('click', () => {
+          entry.editor.focus();
+          entry.editor.setSelectionRange(start, end);
+        });
+      }
+      item.append(location, ' ');
+    }
+    item.append(diagnostic.message.trim());
+    list.append(item);
+  }
+  entry.diagnostics.append(list);
+}
+
+function loadMermaid() {
+  if (window.mermaid) return Promise.resolve(window.mermaid);
+  if (mermaidLoadPromise) return mermaidLoadPromise;
+
+  mermaidLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const timeout = setTimeout(() => reject(new Error('Loading Mermaid timed out. Check your internet connection.')), 12000);
+    script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.13/dist/mermaid.min.js';
+    script.async = true;
+    script.onload = () => {
+      clearTimeout(timeout);
+      if (!window.mermaid) return reject(new Error('Mermaid did not start correctly.'));
+      window.mermaid.initialize({ startOnLoad: false });
+      resolve(window.mermaid);
+    };
+    script.onerror = () => {
+      clearTimeout(timeout);
+      reject(new Error('Could not load Mermaid. Check your internet connection.'));
+    };
+    document.head.appendChild(script);
+  });
+  return mermaidLoadPromise;
+}
+
+async function renderMermaid(entry, version) {
+  const text = entry.editor.value.trim();
+  if (!text) {
+    entry.preview.textContent = 'Add Mermaid source to see a preview.';
+    entry.preview.classList.remove('preview-error');
+    return;
+  }
+  try {
+    const mermaid = await loadMermaid();
+    if (version !== entry.previewVersion) return;
+    const { svg } = await mermaid.render(`${entry.preview.id}-${version}`, text);
+    if (version !== entry.previewVersion) return;
+    entry.preview.innerHTML = svg;
+    entry.preview.classList.remove('preview-error');
+  } catch (error) {
+    if (version !== entry.previewVersion) return;
+    entry.preview.textContent = `Could not render this diagram: ${error.message}`;
+    entry.preview.classList.add('preview-error');
+  }
+}
+
+for (const [key, entry] of Object.entries(documents)) {
+  const input = byId(`${key}Data`);
+  const filename = byId(`${key}FileName`);
+  entry.diagnostics = byId(`${key}Diagnostics`);
+  const upload = entry.diagnostics.parentElement;
+  if (entry.editor) entry.previewVersion = 0;
+
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    const selection = file ? { supported: !entry.editor || /\.mmd$/i.test(file.name) } : undefined;
+    entry.selection = selection;
+    filename.textContent = file ? `Selected: ${file.name}` : '';
+
+    if (entry.editor) {
+      entry.previewVersion += 1;
+      clearTimeout(entry.previewTimeout);
+      entry.editor.value = '';
+      entry.preview.replaceChildren();
+      entry.preview.classList.remove('preview-error');
+      entry.card.hidden = true;
+      upload.append(entry.diagnostics);
+      byId('editorsSection').hidden = editors.every((item) => item.card.hidden);
+    }
+    scheduleCheck();
+    if (!file) return;
+
+    try {
+      selection.text = await file.text();
+    } catch {
+      selection.error = `Could not read ${file.name}. Choose the file again.`;
+    }
+    if (selection !== entry.selection) return;
+
+    if (entry.editor && selection.supported && !selection.error) {
+      entry.editor.value = selection.text;
+      entry.card.hidden = false;
+      entry.card.append(entry.diagnostics);
+      byId('editorsSection').hidden = false;
+      renderMermaid(entry, entry.previewVersion);
+    }
+    if (selection.supported || selection.error) scheduleCheck();
+    else sourceChanges.dispatchEvent(new Event('change'));
+  });
+
+  entry.editor?.addEventListener('input', () => {
+    const version = ++entry.previewVersion;
+    clearTimeout(entry.previewTimeout);
+    entry.previewTimeout = setTimeout(() => renderMermaid(entry, version), EDIT_DELAY_MS);
+    scheduleCheck(EDIT_DELAY_MS);
+  });
+}
+
+async function verificationSources() {
+  while (true) {
+    const { sources, reading, readError } = collectSources(false);
+    if (readError) throw new Error(readError);
+    if (!reading) {
+      if (Object.keys(sources).length !== 3) throw new Error('Choose all three files.');
+      return sources;
+    }
+    await new Promise((resolve) => sourceChanges.addEventListener('change', resolve, { once: true }));
+  }
+}
+
+function populateSpinReport(report) {
+  byId('spinReport').textContent = report || '';
+  byId('spinReport').hidden = false;
+  byId('promelaLink').hidden = false;
+}
+
+const savedReport = localStorage.getItem('spinReport');
+if (savedReport) populateSpinReport(savedReport);
+
+byId('lambdaForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const statusContainer = byId('statusContainer');
+  const submitButton = byId('submitButton');
+  const lambdaUrl = 'https://iatjgvm4gt75bw4qwbz7l3bihq0irdns.lambda-url.us-east-1.on.aws/';
+
+  statusContainer.textContent = 'Running verification…';
+  statusContainer.dataset.state = 'loading';
+  submitButton.disabled = true;
+  submitButton.innerHTML = '<span aria-hidden="true">⏳</span> Verifying…';
+  byId('spinReport').hidden = true;
+  byId('promelaLink').hidden = true;
+
+  try {
+    const payload = await verificationSources();
+    const response = await fetch(lambdaUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.json();
+        if (body.error) detail = body.error;
+      } catch (_) { /* Keep the HTTP status when the response is not JSON. */ }
+      throw new Error(detail);
+    }
+
+    const result = await response.json();
+    const report = result.spin_report || '';
+    populateSpinReport(report);
+    if (result.promela !== undefined) localStorage.setItem('promela', result.promela);
+    localStorage.setItem('spinReport', report);
+    statusContainer.textContent = 'Verification complete. Your report is below.';
+    statusContainer.dataset.state = 'success';
+  } catch (error) {
+    console.error('Error calling Lambda:', error);
+    statusContainer.textContent = `We couldn’t complete the verification: ${error.message}`;
+    statusContainer.dataset.state = 'error';
+  } finally {
+    submitButton.disabled = false;
+    submitButton.innerHTML = '<span aria-hidden="true">▶</span> Run verification';
+  }
+});
