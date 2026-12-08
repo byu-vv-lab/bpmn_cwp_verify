@@ -44,7 +44,7 @@
     }
     h2 { margin: 1px 0 3px; font-size: 1.12rem; letter-spacing: -.015em; }
     .section-heading p { margin: 0; color: var(--muted); font-size: .92rem; }
-    .upload-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .upload-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .upload-card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
     .upload-card label { display: block; margin-bottom: 3px; font-size: .96rem; font-weight: 700; }
     .upload-card .hint { min-height: 42px; margin: 0 0 13px; color: var(--muted); font-size: .84rem; }
@@ -55,11 +55,11 @@
     }
     input[type="file"]::file-selector-button:hover { background: #f0f4fa; }
     .file-name { min-height: 20px; overflow: hidden; margin: 10px 0 0; color: var(--green); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
-    .editor-section { margin-top: 28px; }
-    .editor-card { margin: 0 0 16px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
+    .editor-section { margin-top: 16px; }
+    .editor-card { margin: 14px 0 0; padding: 16px; border: 1px solid #d4dce7; border-radius: 12px; background: #f0f3f8; }
     .editor-card h3 { margin: 0; font-size: 1rem; }
     .editor-card .editor-hint { margin: 4px 0 13px; color: var(--muted); font-size: .86rem; }
-    .editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+    .editor-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
     textarea {
       display: block; width: 100%; min-height: 230px; resize: vertical; padding: 13px 14px;
       border: 1px solid var(--line); border-radius: 10px; background: #fff; color: #25364e;
@@ -67,13 +67,17 @@
     }
     textarea:focus, input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #9bb7ff; outline-offset: 2px; }
     .preview-wrap { min-width: 0; }
+    .preview-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+    .preview-toolbar .preview-label { margin: 0 auto 0 0; }
+    .zoom-button { min-width: 34px; min-height: 32px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font-weight: 700; cursor: pointer; }
+    .zoom-level { min-width: 44px; color: var(--muted); font-size: .8rem; text-align: center; }
     .preview-label { display: block; margin-bottom: 7px; color: var(--muted); font-size: .78rem; font-weight: 700; letter-spacing: .055em; text-transform: uppercase; }
     .preview {
-      display: grid; min-height: 230px; place-items: center; overflow: auto; padding: 12px;
+      display: grid; min-height: 230px; place-items: start; overflow: auto; padding: 12px;
       border: 1px solid var(--line); border-radius: 10px; background-color: #fff;
       background-image: radial-gradient(#dfe6f0 .8px, transparent .8px); background-size: 18px 18px;
     }
-    .preview svg { max-width: 100%; height: auto; }
+    .preview svg { max-width: none; height: auto; }
     .preview-error { color: var(--red); font-size: .86rem; }
     .actions { display: flex; align-items: center; gap: 14px; margin-top: 22px; }
     .primary-button {
@@ -124,55 +128,47 @@
     <form id="lambdaForm" class="panel workflow">
       <section aria-labelledby="filesHeading">
         <div class="section-heading">
-          <span class="step" aria-hidden="true">1</span>
-          <div><h2 id="filesHeading">Add your files</h2><p>Choose one file for each part of the model.</p></div>
+          <div><h2 id="filesHeading">Upload your model files</h2><p>Start with the state file, then add the CWP and BPMN workflow.</p></div>
         </div>
         <div class="upload-grid">
-          <div class="upload-card">
-            <label for="bpmnData">BPMN diagram <span aria-hidden="true">*</span></label>
-            <p class="hint">The process model to verify.</p>
-            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName">
-            <p class="file-name" id="bpmnFileName" aria-live="polite"></p>
-          </div>
-          <div class="upload-card">
-            <label for="cwpData">CWP file <span aria-hidden="true">*</span></label>
-            <p class="hint">A <code>.mmd</code> file can be edited and previewed below.</p>
-            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName">
-            <p class="file-name" id="cwpFileName" aria-live="polite"></p>
-          </div>
-          <div class="upload-card">
+          <div class="upload-card" id="stateUploadCard">
             <label for="stateData">State file <span aria-hidden="true">*</span></label>
             <p class="hint">A <code>.mmd</code> file can be edited and previewed below.</p>
             <input type="file" id="stateData" name="stateData" required aria-describedby="stateFileName">
             <p class="file-name" id="stateFileName" aria-live="polite"></p>
+            <div id="stateMmdContainer" class="editor-card" hidden>
+              <h3>State Mermaid source</h3>
+              <p class="editor-hint">Changes here are included when you run the verification.</p>
+              <div class="editor-grid">
+                <textarea id="stateMmdText" aria-label="Editable state Mermaid source" spellcheck="false"></textarea>
+                <div class="preview-wrap"><div class="preview-toolbar"><span class="preview-label">Live preview</span><button class="zoom-button" type="button" data-zoom="out" data-preview="stateMermaidPreview" aria-label="Zoom out state preview">−</button><span class="zoom-level" id="stateZoomLevel">100%</span><button class="zoom-button" type="button" data-zoom="in" data-preview="stateMermaidPreview" aria-label="Zoom in state preview">+</button><button class="zoom-button" type="button" data-zoom="reset" data-preview="stateMermaidPreview" aria-label="Reset state preview zoom">Reset</button></div><div id="stateMermaidPreview" class="preview" role="img" aria-label="State Mermaid preview"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="upload-card" id="cwpUploadCard" hidden>
+            <label for="cwpData">CWP file <span aria-hidden="true">*</span></label>
+            <p class="hint">A <code>.mmd</code> file can be edited and previewed below.</p>
+            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName">
+            <p class="file-name" id="cwpFileName" aria-live="polite"></p>
+            <div id="mmdContainer" class="editor-card" hidden>
+              <h3>CWP Mermaid source</h3>
+              <p class="editor-hint">Changes here are included when you run the verification.</p>
+              <div class="editor-grid">
+                <textarea id="mmdText" aria-label="Editable CWP Mermaid source" spellcheck="false"></textarea>
+                <div class="preview-wrap"><div class="preview-toolbar"><span class="preview-label">Live preview</span><button class="zoom-button" type="button" data-zoom="out" data-preview="mermaidPreview" aria-label="Zoom out CWP preview">−</button><span class="zoom-level" id="cwpZoomLevel">100%</span><button class="zoom-button" type="button" data-zoom="in" data-preview="mermaidPreview" aria-label="Zoom in CWP preview">+</button><button class="zoom-button" type="button" data-zoom="reset" data-preview="mermaidPreview" aria-label="Reset CWP preview zoom">Reset</button></div><div id="mermaidPreview" class="preview" role="img" aria-label="CWP Mermaid preview"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="upload-card" id="bpmnUploadCard" hidden>
+            <label for="bpmnData">BPMN workflow <span aria-hidden="true">*</span></label>
+            <p class="hint">The process model to verify.</p>
+            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName">
+            <p class="file-name" id="bpmnFileName" aria-live="polite"></p>
           </div>
         </div>
       </section>
 
-      <section id="editorsSection" class="editor-section" aria-labelledby="editorsHeading" hidden>
-        <div class="section-heading">
-          <span class="step" aria-hidden="true">2</span>
-          <div><h2 id="editorsHeading">Review your diagrams</h2><p>Edit the Mermaid source and the preview will update as you type.</p></div>
-        </div>
-        <div id="mmdContainer" class="editor-card" hidden>
-          <h3>CWP Mermaid source</h3>
-          <p class="editor-hint">Changes here are included when you run the verification.</p>
-          <div class="editor-grid">
-            <textarea id="mmdText" aria-label="Editable CWP Mermaid source" spellcheck="false"></textarea>
-            <div class="preview-wrap"><span class="preview-label">Live preview</span><div id="mermaidPreview" class="preview" role="img" aria-label="CWP Mermaid preview"></div></div>
-          </div>
-        </div>
-        <div id="stateMmdContainer" class="editor-card" hidden>
-          <h3>State Mermaid source</h3>
-          <p class="editor-hint">Changes here are included when you run the verification.</p>
-          <div class="editor-grid">
-            <textarea id="stateMmdText" aria-label="Editable state Mermaid source" spellcheck="false"></textarea>
-            <div class="preview-wrap"><span class="preview-label">Live preview</span><div id="stateMermaidPreview" class="preview" role="img" aria-label="State Mermaid preview"></div></div>
-          </div>
-        </div>
-      </section>
-
-      <div class="actions">
+      <div class="actions" id="actionsSection" hidden>
         <button class="primary-button" id="submitButton" type="submit"><span aria-hidden="true">▶</span> Run verification</button>
         <span class="actions-note">All three files are required.</span>
       </div>
@@ -181,7 +177,6 @@
     <section class="panel results" aria-labelledby="resultsHeading">
       <div class="results-header">
         <div class="section-heading" style="margin:0">
-          <span class="step" aria-hidden="true">3</span>
           <div><h2 id="resultsHeading">Verification results</h2><p id="statusContainer" role="status" aria-live="polite" data-state="idle">Your report will appear here after you run the verification.</p></div>
         </div>
       </div>
@@ -235,6 +230,7 @@
         const mermaid = await loadMermaid();
         const { svg } = await mermaid.render(renderId, text);
         preview.innerHTML = svg;
+        applyPreviewZoom(preview);
         preview.classList.remove('preview-error');
       } catch (error) {
         preview.textContent = `Could not render this diagram: ${error.message}`;
@@ -255,13 +251,11 @@
         if (file && file.name.toLowerCase().endsWith('.mmd')) {
           textArea.value = await file.text();
           container.hidden = false;
-          document.getElementById('editorsSection').hidden = false;
-          renderMermaid(config.textId, config.previewId, config.renderId);
+          await renderMermaid(config.textId, config.previewId, config.renderId);
         } else {
           container.hidden = true;
           textArea.value = '';
           document.getElementById(config.previewId).textContent = '';
-          document.getElementById('editorsSection').hidden = editorConfigs.every((item) => document.getElementById(item.containerId).hidden);
         }
       });
 
@@ -273,8 +267,44 @@
 
     editorConfigs.forEach(configureMmdUpload);
 
+    const previewZoom = { mermaidPreview: 1, stateMermaidPreview: 1 };
+    function applyPreviewZoom(preview) {
+      const svg = preview.querySelector('svg');
+      if (!svg) return;
+      const viewBox = svg.viewBox.baseVal;
+      const baseWidth = viewBox.width || Number.parseFloat(svg.getAttribute('width')) || svg.getBoundingClientRect().width;
+      const baseHeight = viewBox.height || Number.parseFloat(svg.getAttribute('height')) || svg.getBoundingClientRect().height;
+      svg.style.width = `${baseWidth * previewZoom[preview.id]}px`;
+      svg.style.height = `${baseHeight * previewZoom[preview.id]}px`;
+    }
+
+    document.querySelectorAll('[data-zoom]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const previewId = button.dataset.preview;
+        const current = previewZoom[previewId];
+        previewZoom[previewId] = button.dataset.zoom === 'reset' ? 1 : Math.min(3, Math.max(0.5, current + (button.dataset.zoom === 'in' ? 0.25 : -0.25)));
+        const preview = document.getElementById(previewId);
+        applyPreviewZoom(preview);
+        document.getElementById(previewId === 'mermaidPreview' ? 'cwpZoomLevel' : 'stateZoomLevel').textContent = `${Math.round(previewZoom[previewId] * 100)}%`;
+      });
+    });
+
+    function updateUploadSequence() {
+      const stateSelected = Boolean(document.getElementById('stateData').files.length);
+      const cwpSelected = Boolean(document.getElementById('cwpData').files.length);
+      const bpmnSelected = Boolean(document.getElementById('bpmnData').files.length);
+      document.getElementById('cwpUploadCard').hidden = !stateSelected;
+      document.getElementById('bpmnUploadCard').hidden = !stateSelected || !cwpSelected;
+      document.getElementById('actionsSection').hidden = !stateSelected || !cwpSelected || !bpmnSelected;
+    }
+
+    ['stateData', 'cwpData'].forEach((id) => {
+      document.getElementById(id).addEventListener('change', updateUploadSequence);
+    });
+
     document.getElementById('bpmnData').addEventListener('change', function () {
       document.getElementById('bpmnFileName').textContent = this.files[0] ? `Selected: ${this.files[0].name}` : '';
+      updateUploadSequence();
     });
 
     function populateSpinReport(report) {
