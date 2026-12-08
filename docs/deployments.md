@@ -2,6 +2,114 @@
 
 See [`lambda_function.py`](../lambda_function.py) for the current Lambda handler implementation.
 
+## AWS access and IAM roles
+
+There are two deployment paths, and each uses a different AWS identity:
+
+- **GitHub Actions deployment:** GitHub assumes an AWS role through OpenID Connect (OIDC). The role must trust the repository's GitHub Actions identity and allow pushing to the configured ECR repository and updating the configured Lambda function.
+- **Manual AWS CLI operations:** the `lambda_api_role` profile assumes `DeveloperLambdaAPIRole` in the VV Lab account. This role needs the permissions for the CLI operation you want to perform.
+
+The local role chain below is only needed for manual CLI access. It is not required for a tag-triggered GitHub deployment. It is also not required to change settings in the AWS Console if you already have a console identity with the needed permissions.
+
+### Local CLI role chain
+
+For the documented two-account setup, create a `DeveloperVvlab` role in your account. Attach a policy allowing it to assume the VV Lab role (replace account IDs as appropriate):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sts:AssumeRole",
+    "Resource": "arn:aws:iam::VVLAB_ACCOUNT_ID:role/DeveloperLambdaAPIRole"
+  }]
+}
+```
+
+The IAM user whose access keys are in your source profile needs permission to assume `DeveloperVvlab`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sts:AssumeRole",
+    "Resource": "arn:aws:iam::YOUR_ACCOUNT_ID:role/DeveloperVvlab"
+  }]
+}
+```
+
+The `DeveloperVvlab` role's trust policy must trust that IAM user. In turn, the VV Lab `DeveloperLambdaAPIRole` trust policy must trust the `DeveloperVvlab` **role ARN** and require the external ID issued by VV Lab:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {
+      "AWS": "arn:aws:iam::YOUR_ACCOUNT_ID:role/DeveloperVvlab"
+    },
+    "Action": "sts:AssumeRole",
+    "Condition": {
+      "StringEquals": {
+        "sts:ExternalId": "VVLAB_EXTERNAL_ID"
+      }
+    }
+  }]
+}
+```
+
+Configure the AWS CLI profiles in `~/.aws/config`, replacing the account IDs and external ID. `source_profile` must match the profile name in `~/.aws/credentials` that holds the IAM user's credentials:
+
+```ini
+[profile vvlab]
+role_arn = arn:aws:iam::YOUR_ACCOUNT_ID:role/DeveloperVvlab
+source_profile = vvlab-user
+
+[profile lambda_api_role]
+role_arn = arn:aws:iam::VVLAB_ACCOUNT_ID:role/DeveloperLambdaAPIRole
+source_profile = vvlab
+external_id = VVLAB_EXTERNAL_ID
+```
+
+Check the first and second role hops with:
+
+```bash
+aws sts get-caller-identity --profile vvlab
+aws sts get-caller-identity --profile lambda_api_role
+```
+
+The second command should show an assumed `DeveloperLambdaAPIRole` identity in the VV Lab account.
+
+### Permissions to deploy and configure Lambda
+
+The role used by the AWS CLI must have the permissions for the operation being run. For the container deployment, this generally includes ECR authentication and image upload permissions, plus `lambda:UpdateFunctionCode`. Creating a repository also requires `ecr:CreateRepository`; if an administrator creates the repository for you, that permission is not needed.
+
+Changing Lambda settings such as memory or timeout is a separate operation from deploying code. The caller's role must also allow `lambda:UpdateFunctionConfiguration` on the function. For example, use the `lambda_api_role` profile to update memory and timeout:
+
+```bash
+aws lambda update-function-configuration \
+  --profile lambda_api_role \
+  --region us-east-1 \
+  --function-name bpmn-cwp-verify-function \
+  --memory-size 3072 \
+  --timeout 900
+```
+
+The Lambda **execution role** is a separate role assumed by the function while it runs. It is not the deployment role; it usually needs permissions such as writing logs to CloudWatch.
+
+### GitHub Actions role and repository secrets
+
+The tag-triggered workflow uses GitHub OIDC and the role ARN assembled from the repository secrets `AWS_ACCOUNT_ID` and `AWS_ROLE_NAME`. Configure that AWS role's trust policy to allow GitHub's OIDC provider and restrict the subject to this repository (and, where appropriate, the deployment workflow or tag ref). Grant it ECR push and `lambda:UpdateFunctionCode` permissions. The workflow also reads these repository secrets:
+
+- `AWS_REGION`
+- `ECR_REPOSITORY`
+- `LAMBDA_FUNCTION_NAME`
+- `AWS_ACCOUNT_ID`
+- `AWS_ROLE_NAME`
+
+The workflow currently updates function code only. If you want it to change memory, timeout, or other function settings, the workflow must also call `aws lambda update-function-configuration`, and its assumed role must have `lambda:UpdateFunctionConfiguration` permission.
+
 ## Deploying as a Lambda to AWS
 
 This project supports two deployment methods:
