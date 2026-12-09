@@ -20,8 +20,10 @@ REPORT = "Mock Spin verification report"
 PREVIEW_SCRIPT = """
 window.mermaid = {
   initialize() {},
-  async render() {
-    return { svg: '<svg xmlns="http://www.w3.org/2000/svg"><title>Test preview</title></svg>' };
+  async render(id) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" viewBox="0 0 320 180"
+      width="100%" style="max-width: 320px"><title>Test preview</title></svg>`;
+    return { svg };
   },
 };
 """
@@ -275,6 +277,46 @@ class BrowserSmoke(unittest.TestCase):
         self.run_verification()
         self.assertEqual(self.posts, [expected, {**expected, "bpmn": updated}])
 
+    def test_independent_uploads_and_mermaid_zoom(self) -> None:
+        self.page.goto(self.url)
+        for kind in ("state", "cwp", "bpmn"):
+            expect(self.page.locator(f"#{kind}Data")).to_be_visible()
+
+        self.upload("cwp", "cwp.mmd")
+        self.upload("bpmn", "test_bpmn.bpmn")
+        expect(self.page.locator("#cwpUploadCard #mmdText")).to_be_visible()
+        expect(self.page.locator("#bpmnUploadCard #bpmnText")).to_be_visible()
+        self.upload("state", "state.mmd")
+        expect(self.page.locator("#stateUploadCard #stateMmdText")).to_be_visible()
+
+        cwp_svg = self.page.locator("#mermaidPreview svg")
+        state_svg = self.page.locator("#stateMermaidPreview svg")
+        cwp_level = self.page.locator("#mmdContainer .zoom-level")
+        state_level = self.page.locator("#stateMmdContainer .zoom-level")
+        expect(cwp_svg).to_have_css("width", "320px")
+        expect(state_svg).to_have_css("width", "320px")
+
+        self.page.get_by_role("button", name="Zoom in CWP preview").click()
+        expect(cwp_level).to_have_text("125%")
+        expect(cwp_svg).to_have_css("width", "400px")
+        expect(state_level).to_have_text("100%")
+        expect(state_svg).to_have_css("width", "320px")
+
+        previous_render = cwp_svg.get_attribute("id")
+        self.edit("mmdText", self.fixture("cwp.mmd") + "\n%% Zoom persists\n")
+        expect(cwp_svg).not_to_have_attribute("id", previous_render)
+        expect(cwp_svg).to_have_css("width", "400px")
+        self.page.get_by_role("button", name="Reset CWP preview zoom").click()
+        expect(cwp_level).to_have_text("100%")
+        expect(cwp_svg).to_have_css("width", "320px")
+
+        zoom_out = self.page.get_by_role("button", name="Zoom out State preview")
+        zoom_out.click()
+        zoom_out.click()
+        expect(zoom_out).to_be_disabled()
+        expect(state_level).to_have_text("50%")
+        expect(state_svg).to_have_css("width", "160px")
+
     def test_highlights_follow_editor_scroll_and_resize(self) -> None:
         self.page.goto(self.url)
         self.upload("state", "state.mmd")
@@ -436,7 +478,9 @@ class BrowserSmoke(unittest.TestCase):
                 "Legacy format available for verification."
             )
         self.assertEqual(self.page.workers, [])
-        expect(self.page.locator("#editorsSection")).to_be_hidden()
+        expect(self.page.locator("#stateMmdContainer")).to_be_hidden()
+        expect(self.page.locator("#mmdContainer")).to_be_hidden()
+        expect(self.page.locator("#bpmnContainer")).to_be_hidden()
 
         self.upload("bpmn", "test_bpmn.bpmn")
         expect(self.diagnostics("bpmn").locator("p")).to_have_text(

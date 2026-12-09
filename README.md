@@ -98,8 +98,8 @@ Upload BPMN XML, Mermaid State, or Mermaid CWP to edit the source. The browser
 checks these documents on upload and 350 ms after edits stop. CWP and BPMN
 typechecking requires a valid Mermaid State definition. The editors highlight
 errors with source locations. Select a diagnostic's location to jump to that
-text. The checker runs in a local worker with bundled assets. Mermaid previews
-load their renderer separately from a CDN. [Pyodide worker guide](https://pyodide.org/en/314.0.8/usage/webworker.html)
+text. You can zoom each Mermaid preview independently. The checker runs in a
+local worker with bundled assets. Mermaid previews load their renderer from a CDN. [Pyodide worker guide](https://pyodide.org/en/314.0.8/usage/webworker.html)
 
 Local diagnostics are advisory. **Run verification** sends the latest source for
 all three files to Lambda, including supported legacy State text and CWP XML

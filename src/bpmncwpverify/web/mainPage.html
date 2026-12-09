@@ -38,16 +38,12 @@
     .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); }
     .workflow { padding: clamp(20px, 4vw, 34px); }
     .section-heading { display: flex; align-items: flex-start; gap: 13px; margin-bottom: 20px; }
-    .step {
-      flex: 0 0 32px; display: grid; width: 32px; height: 32px; place-items: center;
-      border-radius: 50%; background: #eaf0ff; color: var(--blue); font-weight: 750;
-    }
     h2 { margin: 1px 0 3px; font-size: 1.12rem; letter-spacing: -.015em; }
     .section-heading p { margin: 0; color: var(--muted); font-size: .92rem; }
-    .upload-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .upload-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .upload-card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
     .upload-card label { display: block; margin-bottom: 3px; font-size: .96rem; font-weight: 700; }
-    .upload-card .hint { min-height: 42px; margin: 0 0 13px; color: var(--muted); font-size: .84rem; }
+    .upload-card .hint { margin: 0 0 13px; color: var(--muted); font-size: .84rem; }
     input[type="file"] { display: block; width: 100%; color: var(--muted); font-size: .86rem; }
     input[type="file"]::file-selector-button {
       margin: 0 9px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
@@ -65,13 +61,10 @@
     .diagnostic-location, #retryChecker {
       padding: 0; border: 0; background: none; color: var(--blue); text-decoration: underline; cursor: pointer;
     }
-    .checker-message { margin-top: 18px; font-size: .9rem; }
-    .editor-section { margin-top: 28px; }
-    .editor-card { margin: 0 0 16px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
-    .editor-card h3 { margin: 0; font-size: 1rem; }
-    .editor-card h3 + .source-editor { margin-top: 12px; }
-    .editor-card .editor-hint { margin: 4px 0 13px; color: var(--muted); font-size: .86rem; }
-    .editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+    .checker-message { margin-bottom: 14px; font-size: .9rem; }
+    .editor-card { margin: 14px 0 0; padding: 16px; border: 1px solid #d4dce7; border-radius: 12px; background: #f0f3f8; }
+    .editor-card h3 { margin: 0 0 12px; font-size: 1rem; }
+    .editor-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .source-editor { position: relative; align-self: start; border-radius: 10px; background: #fff; }
     .source-editor textarea, .editor-highlight-content {
       padding: 13px 14px;
@@ -96,9 +89,16 @@
     }
     textarea:focus, input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #9bb7ff; outline-offset: 2px; }
     .preview-wrap { min-width: 0; }
-    .preview-label { display: block; margin-bottom: 7px; color: var(--muted); font-size: .78rem; font-weight: 700; letter-spacing: .055em; text-transform: uppercase; }
+    .preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 7px; }
+    .preview-label { margin-right: auto; color: var(--muted); font-size: .78rem; font-weight: 700; letter-spacing: .055em; text-transform: uppercase; }
+    .zoom-button {
+      min-width: 34px; min-height: 32px; border: 1px solid var(--line); border-radius: 7px;
+      background: #fff; color: var(--ink); font-weight: 700; cursor: pointer;
+    }
+    .zoom-button:disabled { cursor: default; opacity: .5; }
+    .zoom-level { min-width: 44px; color: var(--muted); font-size: .8rem; text-align: center; }
     .preview {
-      display: grid; min-height: 230px; place-items: center; overflow: auto; padding: 12px;
+      display: grid; min-height: 230px; max-height: min(460px, 65vh); place-items: start; overflow: auto; padding: 12px;
       border: 1px solid var(--line); border-radius: 10px; background-color: #fff;
       background-image: radial-gradient(#dfe6f0 .8px, transparent .8px); background-size: 18px 18px;
     }
@@ -126,9 +126,6 @@
     .text-link:hover { text-decoration: underline; }
     [hidden] { display: none !important; }
     @media (max-width: 760px) {
-      .upload-grid { grid-template-columns: 1fr; }
-      .upload-card .hint { min-height: 0; }
-      .editor-grid { grid-template-columns: 1fr; }
       .preview, .source-editor textarea { min-height: 200px; }
     }
     @media (max-width: 480px) {
@@ -153,68 +150,75 @@
     <form id="lambdaForm" class="panel workflow">
       <section aria-labelledby="filesHeading">
         <div class="section-heading">
-          <span class="step" aria-hidden="true">1</span>
-          <div><h2 id="filesHeading">Add your files</h2><p>Choose one file for each part of the model.</p></div>
+          <div><h2 id="filesHeading">Upload your model files</h2><p>Upload files in any order.</p></div>
+        </div>
+        <div class="checker-message" id="checkerMessage" hidden>
+          <span id="checkerStatus" role="status"></span>
+          <button id="retryChecker" type="button">Retry local checks</button>
         </div>
         <div class="upload-grid">
-          <div class="upload-card">
-            <label for="bpmnData">BPMN diagram <span aria-hidden="true">*</span></label>
-            <p class="hint">Upload the process model as BPMN XML.</p>
-            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName bpmnDiagnostics">
-            <p class="file-name" id="bpmnFileName" aria-live="polite"></p>
-            <div class="diagnostics" id="bpmnDiagnostics" aria-live="polite"></div>
-          </div>
-          <div class="upload-card">
-            <label for="cwpData">CWP file <span aria-hidden="true">*</span></label>
-            <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy CWP XML.</p>
-            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName cwpDiagnostics">
-            <p class="file-name" id="cwpFileName" aria-live="polite"></p>
-            <div class="diagnostics" id="cwpDiagnostics" aria-live="polite"></div>
-          </div>
-          <div class="upload-card">
+          <div class="upload-card" id="stateUploadCard">
             <label for="stateData">State file <span aria-hidden="true">*</span></label>
             <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy State text.</p>
             <input type="file" id="stateData" name="stateData" required aria-describedby="stateFileName stateDiagnostics">
             <p class="file-name" id="stateFileName" aria-live="polite"></p>
+            <div id="stateMmdContainer" class="editor-card" hidden>
+              <h3>State Mermaid source</h3>
+              <div class="editor-grid">
+                <div class="source-editor">
+                  <textarea id="stateMmdText" aria-label="Editable state Mermaid source" aria-describedby="stateDiagnostics" spellcheck="false"></textarea>
+                </div>
+                <div class="preview-wrap">
+                  <div class="preview-toolbar">
+                    <span class="preview-label">Live preview</span>
+                    <button class="zoom-button" type="button" data-zoom="out" aria-label="Zoom out State preview" aria-controls="stateMermaidPreview" disabled>−</button>
+                    <span class="zoom-level" aria-live="polite">100%</span>
+                    <button class="zoom-button" type="button" data-zoom="in" aria-label="Zoom in State preview" aria-controls="stateMermaidPreview" disabled>+</button>
+                    <button class="zoom-button" type="button" data-zoom="reset" aria-label="Reset State preview zoom" aria-controls="stateMermaidPreview" disabled>Reset</button>
+                  </div>
+                  <div id="stateMermaidPreview" class="preview" role="img" aria-label="State Mermaid preview"></div>
+                </div>
+              </div>
+            </div>
             <div class="diagnostics" id="stateDiagnostics" aria-live="polite"></div>
           </div>
-        </div>
-      </section>
-
-      <div class="checker-message" id="checkerMessage" hidden>
-        <span id="checkerStatus" role="status"></span>
-        <button id="retryChecker" type="button">Retry local checks</button>
-      </div>
-
-      <section id="editorsSection" class="editor-section" aria-labelledby="editorsHeading" hidden>
-        <div class="section-heading">
-          <span class="step" aria-hidden="true">2</span>
-          <div><h2 id="editorsHeading">Review and edit source</h2><p>Mermaid previews update as you type.</p></div>
-        </div>
-        <div id="bpmnContainer" class="editor-card" hidden>
-          <h3>BPMN XML source</h3>
-          <div class="source-editor">
-            <textarea id="bpmnText" aria-label="Editable BPMN XML source" aria-describedby="bpmnDiagnostics" spellcheck="false" autocapitalize="off"></textarea>
-          </div>
-        </div>
-        <div id="mmdContainer" class="editor-card" hidden>
-          <h3>CWP Mermaid source</h3>
-          <p class="editor-hint">Changes here are included when you run the verification.</p>
-          <div class="editor-grid">
-            <div class="source-editor">
-              <textarea id="mmdText" aria-label="Editable CWP Mermaid source" aria-describedby="cwpDiagnostics" spellcheck="false"></textarea>
+          <div class="upload-card" id="cwpUploadCard">
+            <label for="cwpData">CWP file <span aria-hidden="true">*</span></label>
+            <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy CWP XML.</p>
+            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName cwpDiagnostics">
+            <p class="file-name" id="cwpFileName" aria-live="polite"></p>
+            <div id="mmdContainer" class="editor-card" hidden>
+              <h3>CWP Mermaid source</h3>
+              <div class="editor-grid">
+                <div class="source-editor">
+                  <textarea id="mmdText" aria-label="Editable CWP Mermaid source" aria-describedby="cwpDiagnostics" spellcheck="false"></textarea>
+                </div>
+                <div class="preview-wrap">
+                  <div class="preview-toolbar">
+                    <span class="preview-label">Live preview</span>
+                    <button class="zoom-button" type="button" data-zoom="out" aria-label="Zoom out CWP preview" aria-controls="mermaidPreview" disabled>−</button>
+                    <span class="zoom-level" aria-live="polite">100%</span>
+                    <button class="zoom-button" type="button" data-zoom="in" aria-label="Zoom in CWP preview" aria-controls="mermaidPreview" disabled>+</button>
+                    <button class="zoom-button" type="button" data-zoom="reset" aria-label="Reset CWP preview zoom" aria-controls="mermaidPreview" disabled>Reset</button>
+                  </div>
+                  <div id="mermaidPreview" class="preview" role="img" aria-label="CWP Mermaid preview"></div>
+                </div>
+              </div>
             </div>
-            <div class="preview-wrap"><span class="preview-label">Live preview</span><div id="mermaidPreview" class="preview" role="img" aria-label="CWP Mermaid preview"></div></div>
+            <div class="diagnostics" id="cwpDiagnostics" aria-live="polite"></div>
           </div>
-        </div>
-        <div id="stateMmdContainer" class="editor-card" hidden>
-          <h3>State Mermaid source</h3>
-          <p class="editor-hint">Changes here are included when you run the verification.</p>
-          <div class="editor-grid">
-            <div class="source-editor">
-              <textarea id="stateMmdText" aria-label="Editable state Mermaid source" aria-describedby="stateDiagnostics" spellcheck="false"></textarea>
+          <div class="upload-card" id="bpmnUploadCard">
+            <label for="bpmnData">BPMN workflow <span aria-hidden="true">*</span></label>
+            <p class="hint">Upload the process model as BPMN XML.</p>
+            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName bpmnDiagnostics">
+            <p class="file-name" id="bpmnFileName" aria-live="polite"></p>
+            <div id="bpmnContainer" class="editor-card" hidden>
+              <h3>BPMN XML source</h3>
+              <div class="source-editor">
+                <textarea id="bpmnText" aria-label="Editable BPMN XML source" aria-describedby="bpmnDiagnostics" spellcheck="false" autocapitalize="off"></textarea>
+              </div>
             </div>
-            <div class="preview-wrap"><span class="preview-label">Live preview</span><div id="stateMermaidPreview" class="preview" role="img" aria-label="State Mermaid preview"></div></div>
+            <div class="diagnostics" id="bpmnDiagnostics" aria-live="polite"></div>
           </div>
         </div>
       </section>
@@ -228,7 +232,6 @@
     <section class="panel results" aria-labelledby="resultsHeading">
       <div class="results-header">
         <div class="section-heading" style="margin:0">
-          <span class="step" aria-hidden="true">3</span>
           <div><h2 id="resultsHeading">Verification results</h2><p id="statusContainer" role="status" aria-live="polite" data-state="idle">Your report will appear here after you run the verification.</p></div>
         </div>
       </div>

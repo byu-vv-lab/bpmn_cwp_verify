@@ -4,7 +4,6 @@ const documents = {
   cwp: { editor: byId('mmdText'), card: byId('mmdContainer'), preview: byId('mermaidPreview') },
   state: { editor: byId('stateMmdText'), card: byId('stateMmdContainer'), preview: byId('stateMermaidPreview') },
 };
-const editors = Object.values(documents);
 const sourceChanges = new EventTarget();
 const EDIT_DELAY_MS = 350;
 const CHECK_TIMEOUT_MS = 30_000;
@@ -258,11 +257,52 @@ function loadMermaid() {
   return mermaidLoadPromise;
 }
 
+function configurePreviewZoom(preview) {
+  const toolbar = preview.previousElementSibling;
+  const zoomOut = toolbar.querySelector('[data-zoom="out"]');
+  const zoomIn = toolbar.querySelector('[data-zoom="in"]');
+  const reset = toolbar.querySelector('[data-zoom="reset"]');
+  const level = toolbar.querySelector('.zoom-level');
+  let percent = 100;
+
+  function refresh() {
+    const svg = preview.querySelector('svg');
+    const viewBox = svg?.viewBox?.baseVal;
+    const ready = viewBox?.width > 0 && viewBox.height > 0;
+    if (ready) {
+      svg.style.maxWidth = 'none';
+      svg.style.width = `${viewBox.width * percent / 100}px`;
+      svg.style.height = `${viewBox.height * percent / 100}px`;
+    }
+
+    const label = `${percent}%`;
+    if (level.textContent !== label) level.textContent = label;
+    zoomOut.disabled = !ready || percent === 50;
+    zoomIn.disabled = !ready || percent === 300;
+    reset.disabled = !ready || percent === 100;
+  }
+
+  zoomOut.addEventListener('click', () => {
+    percent = Math.max(50, percent - 25);
+    refresh();
+  });
+  zoomIn.addEventListener('click', () => {
+    percent = Math.min(300, percent + 25);
+    refresh();
+  });
+  reset.addEventListener('click', () => {
+    percent = 100;
+    refresh();
+  });
+  return refresh;
+}
+
 async function renderMermaid(entry, version) {
   const text = entry.editor.value.trim();
   if (!text) {
     entry.preview.textContent = 'Add Mermaid source to see a preview.';
     entry.preview.classList.remove('preview-error');
+    entry.refreshZoom();
     return;
   }
   try {
@@ -277,15 +317,18 @@ async function renderMermaid(entry, version) {
     entry.preview.textContent = `Could not render this diagram: ${error.message}`;
     entry.preview.classList.add('preview-error');
   }
+  entry.refreshZoom();
 }
 
 for (const [key, entry] of Object.entries(documents)) {
   const input = byId(`${key}Data`);
   const filename = byId(`${key}FileName`);
   entry.diagnostics = byId(`${key}Diagnostics`);
-  const upload = entry.diagnostics.parentElement;
   entry.highlight = configureHighlights(entry.editor);
-  if (entry.preview) entry.previewVersion = 0;
+  if (entry.preview) {
+    entry.previewVersion = 0;
+    entry.refreshZoom = configurePreviewZoom(entry.preview);
+  }
 
   input.addEventListener('change', async () => {
     const file = input.files[0];
@@ -298,11 +341,10 @@ for (const [key, entry] of Object.entries(documents)) {
       clearTimeout(entry.previewTimeout);
       entry.preview.replaceChildren();
       entry.preview.classList.remove('preview-error');
+      entry.refreshZoom();
     }
     entry.editor.value = '';
     entry.card.hidden = true;
-    upload.append(entry.diagnostics);
-    byId('editorsSection').hidden = editors.every((item) => item.card.hidden);
     scheduleCheck();
     if (!file) return;
 
@@ -317,8 +359,6 @@ for (const [key, entry] of Object.entries(documents)) {
       entry.editor.value = selection.text;
       if (key === 'bpmn') selection.initialEditorValue = entry.editor.value;
       entry.card.hidden = false;
-      entry.card.append(entry.diagnostics);
-      byId('editorsSection').hidden = false;
       if (entry.preview) renderMermaid(entry, entry.previewVersion);
     }
     if (selection.supported || selection.error) scheduleCheck();
