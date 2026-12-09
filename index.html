@@ -245,6 +245,7 @@
         let currentStepIndex = -1; // -1 means initial state before any step
         let lastValidActiveIds = []; // Keeps track of last valid node IDs that were successfully highlighted
         let nodeIdMap = new Map(); // Maps trace IDs to Mermaid node IDs for quick lookup
+        let currentState = null; // Changed state if vars have been changes
 
 
         function setMermaidNodeIds(mermaid_text) {
@@ -342,7 +343,7 @@
 
             // Resolve the trace ID to a declared Mermaid node, rather than
             // matching arbitrary text such as a state label or transition.
-            let processedSource = currentMermaidSource;
+            let processedSource = currentState || currentMermaidSource;
 
             if (nodeIdToHighlight) {
                 let nodeIdMapEntries = [];
@@ -360,7 +361,7 @@
                         injection += `class ${nodeIdMapEntries[i]} curState\n`;
                         states += `${nodeIdMapEntries[i]} `;
                     }
-                    processedSource = `${currentMermaidSource}\n${injection}`;
+                    processedSource = `${currentState}\n${injection}`;
                     activeNodeIndicator.textContent = `In State(s): ${states}`;
                 } else {
                     // If the trace ID does not map to a Mermaid node
@@ -387,21 +388,22 @@
 
         async function renderDiagramWithChangedVars(changedVars) {
             if (!currentMermaidSource) return;
+            currentState = currentMermaidSource;
 
             if (changedVars && changedVars.length > 0) {
-                let processedSource = currentMermaidSource;
+
                 let injection = "state \"Changed Vars\" as ChangedVars\nnote right of ChangedVars";
                 let varList = "";
                 for (let i = 0; i < changedVars.length; i++) {
                     varList += `${changedVars[i]}\n`;
                 }
-                processedSource += `\n${injection}\n${varList}\nend note`;
+                currentState += `\n${injection}\n${varList}\nend note`;
 
                 const uniqueId = 'mermaid-svg-vars-' + Date.now();
                 mermaidOutput.innerHTML = '';
 
                 try {
-                    const { svg } = await mermaid.render(uniqueId, processedSource);
+                    const { svg } = await mermaid.render(uniqueId, currentState);
                     mermaidOutput.innerHTML = svg;
                 } catch (renderErr) {
                     console.warn('Changed vars render error: ', renderErr);
@@ -473,11 +475,12 @@
             stepBackBtn.disabled = currentStepIndex < 0;
             stepFwdBtn.disabled = currentStepIndex >= traceSteps.length - 1;
 
-            // Re-render diagram highlighting current or preserving previous valid ID
-            await renderDiagramWithHighlight(activeId);
-
+            // Re-render diagram showing changed vars
             const currentChangedVars = currentStepIndex >= 0 ? traceSteps[currentStepIndex]?.changed_vars : null;
             await renderDiagramWithChangedVars(currentChangedVars);
+
+            // Re-render diagram highlighting current
+            await renderDiagramWithHighlight(activeId);
         }
 
         stepFwdBtn.addEventListener('click', async () => {
