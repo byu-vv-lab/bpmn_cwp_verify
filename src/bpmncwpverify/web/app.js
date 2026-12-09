@@ -7,6 +7,7 @@ const documents = {
 const sourceChanges = new EventTarget();
 const EDIT_DELAY_MS = 350;
 const CHECK_TIMEOUT_MS = 30_000;
+const CHECK_SYMBOLS = { passed: '', failed: '×', skipped: '–', incomplete: '?' };
 
 let revision = 0;
 let debounce;
@@ -188,25 +189,45 @@ function renderChecks(results = {}, sources = {}) {
   }
 }
 
-function addStatus(container, text, status) {
+function addStatus(container, text) {
   const message = document.createElement('p');
   message.textContent = text;
-  if (status) message.dataset.status = status;
   container.append(message);
 }
 
-function renderResult(entry, result, text) {
-  addStatus(entry.diagnostics, `Syntax ${result.syntax}`, result.syntax);
+function checkIndicator(label, status) {
+  const indicator = document.createElement('span');
+  indicator.className = 'check-indicator';
+  indicator.title = `${label} ${status}`;
+  indicator.setAttribute('role', 'img');
+  indicator.setAttribute('aria-label', indicator.title);
 
-  let typecheck = `Typecheck ${result.typecheck}`;
-  if (result.skipReason === 'invalid_state') typecheck += ' (State is invalid)';
-  else if (result.skipReason === 'missing_state') {
-    const state = documents.state.selection;
-    if (state?.error) typecheck += ' (the State file could not be read)';
-    else if (state && !state.supported) typecheck += ' (upload Mermaid State for local typechecking)';
-    else typecheck += ' (upload a Mermaid State file)';
+  const icon = document.createElement('span');
+  icon.className = 'check-icon';
+  icon.dataset.status = status;
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = CHECK_SYMBOLS[status];
+  indicator.append(icon, label);
+  return indicator;
+}
+
+function renderResult(entry, result, text) {
+  const statuses = document.createElement('div');
+  statuses.className = 'check-statuses';
+  statuses.append(
+    checkIndicator('Syntax', result.syntax),
+    checkIndicator('Typecheck', result.typecheck),
+  );
+  entry.diagnostics.append(statuses);
+
+  if (result.skipReason === 'invalid_state') {
+    addStatus(entry.diagnostics, 'Fix the State file to enable typechecking.');
+  } else if (result.skipReason === 'missing_state') {
+    const message = documents.state.selection?.error
+      ? 'The State file could not be read.'
+      : 'Upload a Mermaid State file for typechecking.';
+    addStatus(entry.diagnostics, message);
   }
-  addStatus(entry.diagnostics, typecheck, result.typecheck);
 
   if (!result.diagnostics.length) return;
   const list = document.createElement('ul');
@@ -322,8 +343,9 @@ async function renderMermaid(entry, version) {
 
 for (const [key, entry] of Object.entries(documents)) {
   const input = byId(`${key}Data`);
-  const filename = byId(`${key}FileName`);
   entry.diagnostics = byId(`${key}Diagnostics`);
+  const uploadCard = entry.diagnostics.parentElement;
+  const sourceField = entry.editor.parentElement;
   entry.highlight = configureHighlights(entry.editor);
   if (entry.preview) {
     entry.previewVersion = 0;
@@ -334,7 +356,6 @@ for (const [key, entry] of Object.entries(documents)) {
     const file = input.files[0];
     const selection = file ? { supported: key === 'bpmn' || /\.mmd$/i.test(file.name) } : undefined;
     entry.selection = selection;
-    filename.textContent = file ? `Selected: ${file.name}` : '';
 
     if (entry.preview) {
       entry.previewVersion += 1;
@@ -345,6 +366,7 @@ for (const [key, entry] of Object.entries(documents)) {
     }
     entry.editor.value = '';
     entry.card.hidden = true;
+    uploadCard.append(entry.diagnostics);
     scheduleCheck();
     if (!file) return;
 
@@ -358,6 +380,7 @@ for (const [key, entry] of Object.entries(documents)) {
     if (selection.supported && !selection.error) {
       entry.editor.value = selection.text;
       if (key === 'bpmn') selection.initialEditorValue = entry.editor.value;
+      sourceField.after(entry.diagnostics);
       entry.card.hidden = false;
       if (entry.preview) renderMermaid(entry, entry.previewVersion);
     }

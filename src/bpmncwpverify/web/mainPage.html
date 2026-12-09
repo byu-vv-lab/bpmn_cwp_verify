@@ -50,8 +50,19 @@
       background: #fff; color: var(--ink); font-weight: 650; cursor: pointer;
     }
     input[type="file"]::file-selector-button:hover { background: #f0f4fa; }
-    .file-name { min-height: 20px; overflow: hidden; margin: 10px 0 0; color: var(--green); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
     .diagnostics { margin-top: 10px; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+    .diagnostics:empty { display: none; }
+    .editor-grid > .diagnostics { margin-top: 0; }
+    .check-statuses { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+    .check-indicator { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+    .check-icon {
+      display: inline-grid; width: 1.1rem; height: 1.1rem; place-items: center;
+      border: 1px solid currentColor; border-radius: 50%; font-size: .75rem; line-height: 1;
+    }
+    .check-icon[data-status="passed"]::before {
+      content: ""; width: .45rem; height: .26rem; border: solid currentColor;
+      border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg);
+    }
     .diagnostics p { margin: 4px 0; }
     .diagnostics ul { margin: 6px 0 0; padding-left: 1.2em; }
     .diagnostics li + li { margin-top: 5px; }
@@ -160,8 +171,7 @@
           <div class="upload-card" id="stateUploadCard">
             <label for="stateData">State file <span aria-hidden="true">*</span></label>
             <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy State text.</p>
-            <input type="file" id="stateData" name="stateData" required aria-describedby="stateFileName stateDiagnostics">
-            <p class="file-name" id="stateFileName" aria-live="polite"></p>
+            <input type="file" id="stateData" name="stateData" required aria-describedby="stateDiagnostics">
             <div id="stateMmdContainer" class="editor-card" hidden>
               <h3>State Mermaid source</h3>
               <div class="editor-grid">
@@ -185,8 +195,7 @@
           <div class="upload-card" id="cwpUploadCard">
             <label for="cwpData">CWP file <span aria-hidden="true">*</span></label>
             <p class="hint">Use Mermaid <code>.mmd</code> for live checks or upload legacy CWP XML.</p>
-            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpFileName cwpDiagnostics">
-            <p class="file-name" id="cwpFileName" aria-live="polite"></p>
+            <input type="file" id="cwpData" name="cwpData" required aria-describedby="cwpDiagnostics">
             <div id="mmdContainer" class="editor-card" hidden>
               <h3>CWP Mermaid source</h3>
               <div class="editor-grid">
@@ -210,8 +219,7 @@
           <div class="upload-card" id="bpmnUploadCard">
             <label for="bpmnData">BPMN workflow <span aria-hidden="true">*</span></label>
             <p class="hint">Upload the process model as BPMN XML.</p>
-            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnFileName bpmnDiagnostics">
-            <p class="file-name" id="bpmnFileName" aria-live="polite"></p>
+            <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnDiagnostics">
             <div id="bpmnContainer" class="editor-card" hidden>
               <h3>BPMN XML source</h3>
               <div class="source-editor">

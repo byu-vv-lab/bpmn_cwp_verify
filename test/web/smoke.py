@@ -156,11 +156,15 @@ class BrowserSmoke(unittest.TestCase):
     def diagnostics(self, kind: str):
         return self.page.locator(f"#{kind}Diagnostics")
 
+    def expect_checks(self, kind: str, syntax: str, typecheck: str) -> None:
+        indicators = self.diagnostics(kind).get_by_role("img")
+        expect(indicators).to_have_count(2, timeout=30_000)
+        expect(indicators.nth(0)).to_have_accessible_name(f"Syntax {syntax}")
+        expect(indicators.nth(1)).to_have_accessible_name(f"Typecheck {typecheck}")
+
     def expect_passes(self) -> None:
         for kind in ("state", "cwp", "bpmn"):
-            expect(self.diagnostics(kind).locator("p")).to_have_text(
-                ["Syntax passed", "Typecheck passed"], timeout=30_000
-            )
+            self.expect_checks(kind, "passed", "passed")
 
     def run_verification(self) -> None:
         self.page.get_by_role("button", name="Run verification").click()
@@ -177,18 +181,16 @@ class BrowserSmoke(unittest.TestCase):
         self.upload("bpmn", "test_bpmn.bpmn")
         expect(self.page.locator("#mermaidPreview")).to_contain_text("Could not render")
         for kind in ("cwp", "bpmn"):
-            expect(self.diagnostics(kind).locator("p")).to_have_text(
-                ["Syntax passed", "Typecheck skipped (upload a Mermaid State file)"],
-                timeout=30_000,
+            self.expect_checks(kind, "passed", "skipped")
+            expect(self.diagnostics(kind)).to_contain_text(
+                "Upload a Mermaid State file for typechecking."
             )
 
         self.upload("state", "invalid.mmd", "")
-        expect(self.diagnostics("state").locator("p")).to_have_text(
-            ["Syntax failed", "Typecheck incomplete"]
-        )
+        self.expect_checks("state", "failed", "incomplete")
         for kind in ("cwp", "bpmn"):
             expect(self.diagnostics(kind)).to_contain_text(
-                "Typecheck skipped (State is invalid)"
+                "Fix the State file to enable typechecking."
             )
 
         state_marker = self.page.locator("#stateMmdContainer .editor-error-point")
@@ -204,9 +206,12 @@ class BrowserSmoke(unittest.TestCase):
             .replace("x <= 5", "x + )")
         )
         self.edit("mmdText", cwp)
-        expect(self.diagnostics("cwp").locator("p")).to_have_text(
-            ["Syntax failed", "Typecheck incomplete"]
-        )
+        self.expect_checks("cwp", "failed", "incomplete")
+        expect(
+            self.page.locator(
+                ".source-editor + #cwpDiagnostics:has(li) + .preview-wrap"
+            )
+        ).to_be_visible()
         marker = self.page.locator("#mmdContainer .editor-error-mark")
         expect(marker).to_have_count(1)
         expect(marker).to_be_visible()
@@ -225,9 +230,7 @@ class BrowserSmoke(unittest.TestCase):
         bpmn = self.fixture("test_bpmn.bpmn")
         expect(bpmn_editor).to_have_value(bpmn)
         self.edit("bpmnText", bpmn.replace("x &#62; 5", "x + true"))
-        expect(self.diagnostics("bpmn").locator("p")).to_have_text(
-            ["Syntax passed", "Typecheck failed"]
-        )
+        self.expect_checks("bpmn", "passed", "failed")
         expect(
             self.diagnostics("bpmn").locator('[data-code="FlowExpressionError"]')
         ).to_contain_text("cannot be computed")
@@ -239,9 +242,7 @@ class BrowserSmoke(unittest.TestCase):
         uploaded_xml = xml.replace("\n", "\r\n")
         self.upload("bpmn", "range.xml", uploaded_xml)
         expect(bpmn_editor).to_have_value(xml)
-        expect(self.diagnostics("bpmn").locator("p")).to_have_text(
-            ["Syntax failed", "Typecheck incomplete"]
-        )
+        self.expect_checks("bpmn", "failed", "incomplete")
         expect(marker).to_have_count(1)
         self.assertGreater(marker.bounding_box()["width"], 2)
         prefix = xml.split("&#41;")[0]
@@ -271,9 +272,7 @@ class BrowserSmoke(unittest.TestCase):
         updated = xml.replace("1 + &#41;", "x &#62; 5")
         self.edit("bpmnText", updated)
         expect(marker).to_have_count(0)
-        expect(self.diagnostics("bpmn").locator("p")).to_have_text(
-            ["Syntax passed", "Typecheck passed"]
-        )
+        self.expect_checks("bpmn", "passed", "passed")
         self.run_verification()
         self.assertEqual(self.posts, [expected, {**expected, "bpmn": updated}])
 
@@ -288,6 +287,23 @@ class BrowserSmoke(unittest.TestCase):
         expect(self.page.locator("#bpmnUploadCard #bpmnText")).to_be_visible()
         self.upload("state", "state.mmd")
         expect(self.page.locator("#stateUploadCard #stateMmdText")).to_be_visible()
+        self.expect_passes()
+        for kind in ("state", "cwp"):
+            expect(
+                self.page.locator(
+                    f".source-editor + #{kind}Diagnostics + .preview-wrap"
+                )
+            ).to_be_visible()
+            checks = self.diagnostics(kind).locator('.check-icon[data-status="passed"]')
+            expect(checks).to_have_count(2)
+            self.assertEqual(
+                checks.first.evaluate(
+                    "(icon) => getComputedStyle(icon, '::before').borderBottomWidth"
+                ),
+                "2px",
+            )
+            expect(self.diagnostics(kind)).not_to_contain_text("passed")
+        expect(self.page.locator(".source-editor + #bpmnDiagnostics")).to_be_visible()
 
         cwp_svg = self.page.locator("#mermaidPreview svg")
         state_svg = self.page.locator("#stateMermaidPreview svg")
@@ -362,7 +378,7 @@ class BrowserSmoke(unittest.TestCase):
 
         self.upload("cwp", "cwp.mmd")
         expect(marker).to_have_count(0)
-        expect(self.diagnostics("cwp")).to_contain_text("Typecheck passed")
+        self.expect_checks("cwp", "passed", "passed")
 
     def test_rapid_edits_and_replaced_upload(self) -> None:
         self.page.add_init_script(HOLD_WORKER_RESULTS + HOLD_FILE_READ)
@@ -483,12 +499,9 @@ class BrowserSmoke(unittest.TestCase):
         expect(self.page.locator("#bpmnContainer")).to_be_hidden()
 
         self.upload("bpmn", "test_bpmn.bpmn")
-        expect(self.diagnostics("bpmn").locator("p")).to_have_text(
-            [
-                "Syntax passed",
-                "Typecheck skipped (upload Mermaid State for local typechecking)",
-            ],
-            timeout=30_000,
+        self.expect_checks("bpmn", "passed", "skipped")
+        expect(self.diagnostics("bpmn")).to_contain_text(
+            "Upload a Mermaid State file for typechecking."
         )
         self.assertEqual(self.posts, [])
         self.run_verification()
