@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 from typing import TextIO, cast
 from xml.etree.ElementTree import Element
@@ -22,10 +23,10 @@ def _close_file(
     return impure_safe(file_obj.close)()
 
 
-def _read_file_contents(name: str) -> IOResult[str, Error]:
+def _read_file_contents(name: str, newline: str | None) -> IOResult[str, Error]:
     io_result: IOResultE[str] = flow(
         name,
-        impure_safe(_open_file_for_reading),
+        impure_safe(partial(_open_file_for_reading, newline=newline)),
         managed(_read_file, _close_file),
     )
 
@@ -35,8 +36,8 @@ def _read_file_contents(name: str) -> IOResult[str, Error]:
     return io_result.alt(_exception_to_read_file_error)
 
 
-def _open_file_for_reading(filename: str) -> TextIO:
-    return open(filename)
+def _open_file_for_reading(filename: str, *, newline: str | None) -> TextIO:
+    return open(filename, newline=newline)
 
 
 def _open_file_for_writing(filename: str) -> TextIO:
@@ -63,15 +64,17 @@ def element_tree_from_string(input: str) -> IOResult[Element, Error]:
         return cast(Element, ElementTree.fromstring(input))  # pyright: ignore[reportUnknownMemberType, reportUnnecessaryCast]
 
     def _exception_to_xml_parsing_error(exc: Exception) -> Error:
-        return FileXmlParseError(str(exc))
+        return FileXmlParseError.from_exception(exc)
 
     return (impure_safe(_element_tree_from_string)(input)).alt(
         lambda exc: _exception_to_xml_parsing_error(exc)
     )
 
 
-def read_file_as_string(path: str) -> IOResult[str, Error]:
-    return _read_file_contents(path)
+def read_file_as_string(
+    path: str, *, newline: str | None = None
+) -> IOResult[str, Error]:
+    return _read_file_contents(path, newline)
 
 
 def write_file_contents(contents: str, path: str) -> IOResult[None, Error]:

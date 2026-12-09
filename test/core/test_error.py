@@ -362,15 +362,15 @@ test_inputs: list[tuple[Error, str]] = [
     ),
     (
         StateArraySizeError("array_name", Some(0), Some(12), 5, 4),
-        "STATE ARRAY SIZE ERROR: array 'array_name' at line 0:12 has size 4, expected size 5",
+        "STATE ARRAY SIZE ERROR: array 'array_name' at line 0:13 has size 4, expected size 5",
     ),
     (
         StateArraySizeError("array_name", Some(0), Some(12), 0, 0),
-        "STATE ARRAY SIZE ERROR: array 'array_name' at line 0:12. Array size must be greater than 0.",
+        "STATE ARRAY SIZE ERROR: array 'array_name' at line 0:13. Array size must be greater than 0.",
     ),
     (
         StateInitNotInValues("a", Some(0), Some(1), {"b", "c"}),
-        "STATE ERROR: init value 'a' at line 0:1 not in allowed values ['b', 'c']",
+        "STATE ERROR: init value 'a' at line 0:2 not in allowed values ['b', 'c']",
     ),
     (
         StateInitNotInValues("a", Nothing, Nothing, {"b", "c"}),
@@ -382,11 +382,11 @@ test_inputs: list[tuple[Error, str]] = [
     ),
     (
         StateMultipleDefinitionError("a", Some(42), Some(43), Nothing, Nothing),
-        "STATE ERROR: multiple definition of 'a' at line 42:43",
+        "STATE ERROR: multiple definition of 'a' at line 42:44",
     ),
     (
         StateMultipleDefinitionError("a", Some(42), Some(43), Some(0), Some(1)),
-        "STATE ERROR: multiple definition of 'a' at line 42:43, previously defined at line 0:1",
+        "STATE ERROR: multiple definition of 'a' at line 42:44, previously defined at line 0:2",
     ),
     (StateSyntaxError("bad syntax"), "STATE SYNTAX ERROR: bad syntax"),
     (

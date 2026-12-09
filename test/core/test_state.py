@@ -52,9 +52,9 @@ class Test_get_parser:
         assert exception.type is ParseCancellationException
         assert parser.getNumberOfSyntaxErrors() == 1
         assert (
-            "line 1:53 extraneous input 'my' expecting ':'" == exception.value.args[0]
+            "line 1:54 extraneous input 'my' expecting ':'" == exception.value.args[0]
         )
-        assert "line 1:53 extraneous input 'my' expecting ':'" in str(exception.value)
+        assert "line 1:54 extraneous input 'my' expecting ':'" in str(exception.value)
 
     def test_given_good_input_when_parse_state_then_tree_not_none(self, good_input):
         # given
@@ -97,7 +97,7 @@ class Test_parse_state:
         assert not is_successful(result)
         error = result.failure()
         assert isinstance(error, StateSyntaxError)
-        assert "line 1:53 extraneous input 'my' expecting ':'" == error.msg
+        assert "line 1:54 extraneous input 'my' expecting ':'" == error.msg
 
     def test_given_good_parser_when_parse_state_then_success(
         self, good_parser: Result[StateParser, Error]

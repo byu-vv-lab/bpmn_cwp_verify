@@ -2,6 +2,7 @@ from returns.maybe import Nothing, Some
 from returns.pipeline import is_successful
 
 from bpmncwpverify.core.error import (
+    Error,
     ErrorException,
     ExpressionComputationCompatabilityError,
     ExpressionIfBranchCompatabilityError,
@@ -78,7 +79,9 @@ class TypeCheckerVisitor(FeelVisitor):
         if is_successful(type):
             self.stack.append(type.unwrap())
         else:
-            raise ErrorException(TypingNoTypeError(node.value))
+            error = TypingNoTypeError(node.value)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_bool_literal(self, node: BoolLiteralNode) -> None:
         type = get_type_literal(node.value)
@@ -87,6 +90,7 @@ class TypeCheckerVisitor(FeelVisitor):
             self.stack.append(type.unwrap())
 
     def end_visit_qualified_name(self, node: QualifiedNameNode) -> None:
+        error: Error
         if self.state.is_variable(node.name):
             self.stack.append(self.state.get_type(node.name).unwrap())
         elif self.state.is_enum(node.name):
@@ -94,12 +98,16 @@ class TypeCheckerVisitor(FeelVisitor):
         elif self.state.is_constant(node.name):
             self.stack.append(self.state.get_type(node.name).unwrap())
         else:
-            raise ErrorException(ExpressionUnrecognizedID(node.name))
+            error = ExpressionUnrecognizedID(node.name)
+            error.location = node.location
+            raise ErrorException(error)
 
     def visit_list(self, node: ListNode) -> bool:
         for item in node.values:
             if not self.is_leaf(item):
-                raise ErrorException(TypingListOfExpressionsError())
+                error = TypingListOfExpressionsError()
+                error.location = node.location
+                raise ErrorException(error)
 
         return True
 
@@ -113,15 +121,17 @@ class TypeCheckerVisitor(FeelVisitor):
                 next = self.stack.pop()
                 new_type = get_widened_type_result(first, next)
                 if not is_successful(new_type):
-                    raise ErrorException(TypingListCompatibiltiyError(first, next))
+                    error = TypingListCompatibiltiyError(first, next)
+                    error.location = node.location
+                    raise ErrorException(error)
                 first = new_type.unwrap()
             self.stack.append(first)
             node.type = Some(first)
 
     def visit_interval(self, node: IntervalNode) -> bool:
-        raise ErrorException(
-            IntervalValidationError("Intervals are only supported through choose")
-        )
+        error = IntervalValidationError("Intervals are only supported through choose")
+        error.location = node.location
+        raise ErrorException(error)
 
     def end_visit_binary_operator(self, node: BinaryOperatorNode) -> None:
         right = self.stack.pop()
@@ -132,7 +142,9 @@ class TypeCheckerVisitor(FeelVisitor):
         if is_successful(type):
             self.stack.append(type.unwrap())
         else:
-            raise ErrorException(ExpressionComputationCompatabilityError(left, right))
+            error = ExpressionComputationCompatabilityError(left, right)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_add(self, node: AddNode) -> None:
         pass
@@ -158,7 +170,9 @@ class TypeCheckerVisitor(FeelVisitor):
         if is_successful(type):
             self.stack.append(type.unwrap())
         else:
-            raise ErrorException(ExpressionRelationCompatabilityError(left, right))
+            error = ExpressionRelationCompatabilityError(left, right)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_conditional(self, node: ConditionalOperatorNode) -> None:
         right = self.stack.pop()
@@ -169,7 +183,9 @@ class TypeCheckerVisitor(FeelVisitor):
         if is_successful(type):
             self.stack.append(type.unwrap())
         else:
-            raise ErrorException(ExpressionLogicalCompatibilityError(left, right))
+            error = ExpressionLogicalCompatibilityError(left, right)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_not(self, node: NotNode) -> None:
         type = self.stack.pop()
@@ -177,9 +193,13 @@ class TypeCheckerVisitor(FeelVisitor):
         if type == BOOL:
             self.stack.append(type)
         else:
-            raise ErrorException(ExpressionRelationalNotError(type))
+            error = ExpressionRelationalNotError(type)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_if(self, node: IfNode) -> None:
+        error: Error
+
         elsedo_type = self.stack.pop()
         thendo_type = self.stack.pop()
         cond_type = self.stack.pop()
@@ -190,11 +210,13 @@ class TypeCheckerVisitor(FeelVisitor):
             if is_successful(result_type):
                 self.stack.append(result_type.unwrap())
             else:
-                raise ErrorException(
-                    ExpressionIfBranchCompatabilityError(thendo_type, elsedo_type)
-                )
+                error = ExpressionIfBranchCompatabilityError(thendo_type, elsedo_type)
+                error.location = node.location
+                raise ErrorException(error)
         else:
-            raise ErrorException(ExpressionIfConditionError(cond_type))
+            error = ExpressionIfConditionError(cond_type)
+            error.location = node.location
+            raise ErrorException(error)
 
     def visit_choose(self, node: ChooseNode) -> bool:
         if isinstance(node.choices, IntervalNode):
@@ -204,9 +226,11 @@ class TypeCheckerVisitor(FeelVisitor):
             if not isinstance(interval_node.lower, NumberLiteralNode) or not isinstance(
                 interval_node.upper, NumberLiteralNode
             ):
-                raise ErrorException(
-                    IntervalValidationError("Interval bounds must be integer literals")
+                error = IntervalValidationError(
+                    "Interval bounds must be integer literals"
                 )
+                error.location = node.location
+                raise ErrorException(error)
 
             interval_node.lower.accept(self)
             interval_node.upper.accept(self)
@@ -215,41 +239,43 @@ class TypeCheckerVisitor(FeelVisitor):
             lower_type = self.stack.pop()
 
             if not is_integer_type(lower_type) or not is_integer_type(upper_type):
-                raise ErrorException(
-                    IntervalValidationError("Interval bounds must have integer types")
+                error = IntervalValidationError(
+                    "Interval bounds must have integer types"
                 )
+                error.location = node.location
+                raise ErrorException(error)
 
             interval_type = get_widened_type_result(lower_type, upper_type)
             if not is_successful(interval_type):
-                raise ErrorException(
-                    IntervalValidationError(
-                        "Interval bounds have incompatible integer types"
-                    )
+                error = IntervalValidationError(
+                    "Interval bounds have incompatible integer types"
                 )
+                error.location = node.location
+                raise ErrorException(error)
 
             lower = int(interval_node.lower.value)
             upper = int(interval_node.upper.value)
 
             if lower < 0 or upper < 0:
-                raise ErrorException(
-                    IntervalValidationError("Interval bounds must be nonnegative")
-                )
+                error = IntervalValidationError("Interval bounds must be nonnegative")
+                error.location = node.location
+                raise ErrorException(error)
 
             if lower > upper:
-                raise ErrorException(
-                    IntervalValidationError(
-                        "Interval lower bound must not exceed upper bound"
-                    )
+                error = IntervalValidationError(
+                    "Interval lower bound must not exceed upper bound"
                 )
+                error.location = node.location
+                raise ErrorException(error)
 
             first = lower + (not interval_node.lower_inclusive)
             last = upper - (not interval_node.upper_inclusive)
             if first > last:
-                raise ErrorException(
-                    IntervalValidationError(
-                        "Interval must contain at least one integer"
-                    )
+                error = IntervalValidationError(
+                    "Interval must contain at least one integer"
                 )
+                error.location = node.location
+                raise ErrorException(error)
 
             interval_node.type = Some(interval_type.unwrap())
             self.stack.append(interval_type.unwrap())
@@ -267,6 +293,8 @@ class TypeCheckerVisitor(FeelVisitor):
         target_input_visitor = TypeCheckerTripleInputTargetVisitor(
             self.stack, self.state
         )
+        error: Error
+
         value_visitor = TypeCheckerTripleValueVisitor(self.stack, self.state)
         value_visitor.scope = []
 
@@ -274,17 +302,19 @@ class TypeCheckerVisitor(FeelVisitor):
             if isinstance(input, QualifiedNameNode):
                 value_visitor.scope.append(input.name)
             else:
-                raise ErrorException(ExpressionTripleInputError())
+                error = ExpressionTripleInputError()
+                error.location = node.location
+                raise ErrorException(error)
 
         node.inputs.accept(target_input_visitor)
         node.value.accept(value_visitor)
 
         if not isinstance(node.target, QualifiedNameNode):
-            raise ErrorException(
-                TypingNotCaughtError(
-                    "TYPE ERROR: frist argument in triple needs to be a qualifiedNameNode and typechecker did not catch it."
-                )
+            error = TypingNotCaughtError(
+                "TYPE ERROR: frist argument in triple needs to be a qualifiedNameNode and typechecker did not catch it."
             )
+            error.location = node.location
+            raise ErrorException(error)
         node.target.accept(target_input_visitor)
 
         return False
@@ -299,9 +329,9 @@ class TypeCheckerVisitor(FeelVisitor):
         if is_successful(result_type):
             self.stack.append(result_type.unwrap())
         else:
-            raise ErrorException(
-                TypingAssignCompatabilityError(target_type, value_type)
-            )
+            error = TypingAssignCompatabilityError(target_type, value_type)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_triple_list(self, node: TripleListNode) -> None:
         for _ in range(len(node.triples)):
@@ -311,6 +341,7 @@ class TypeCheckerVisitor(FeelVisitor):
 
 class TypeCheckerTripleInputTargetVisitor(TypeCheckerVisitor):
     __slots__ = ["stack", "state"]
+    error: Error
 
     def __init__(self, stack: list[str], state: State) -> None:
         self.stack = stack
@@ -320,9 +351,13 @@ class TypeCheckerTripleInputTargetVisitor(TypeCheckerVisitor):
         if self.state.is_variable(node.name):
             self.stack.append(self.state.get_type(node.name).unwrap())
         elif self.state.is_enum(node.name):
-            raise ErrorException(TypingTripleVariableError(node.name))
+            error: Error = TypingTripleVariableError(node.name)
+            error.location = node.location
+            raise ErrorException(error)
         else:
-            raise ErrorException(ExpressionUnrecognizedID(node.name))
+            error = ExpressionUnrecognizedID(node.name)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_list(self, node: ListNode) -> None:
         items = len(node.values)
@@ -337,6 +372,7 @@ class TypeCheckerTripleInputTargetVisitor(TypeCheckerVisitor):
 
 class TypeCheckerTripleValueVisitor(TypeCheckerVisitor):
     __slots__ = ["stack", "state", "scope"]
+    error: Error
 
     def __init__(self, stack: list[str], state: State) -> None:
         self.stack = stack
@@ -344,17 +380,23 @@ class TypeCheckerTripleValueVisitor(TypeCheckerVisitor):
         self.scope: list[str] = []
 
     def end_visit_qualified_name(self, node: QualifiedNameNode) -> None:
+        error: Error
+
         if self.state.is_variable(node.name):
             if node.name in self.scope:
                 self.stack.append(self.state.get_type(node.name).unwrap())
             else:
-                raise ErrorException(ExpressionOutOfScope(node.name))
+                error = ExpressionOutOfScope(node.name)
+                error.location = node.location
+                raise ErrorException(error)
         elif self.state.is_enum(node.name):
             self.stack.append(self.state.get_type(node.name).unwrap())
         elif self.state.is_constant(node.name):
             self.stack.append(self.state.get_type(node.name).unwrap())
         else:
-            raise ErrorException(ExpressionUnrecognizedID(node.name))
+            error = ExpressionUnrecognizedID(node.name)
+            error.location = node.location
+            raise ErrorException(error)
 
     def end_visit_list(self, node: ListNode) -> None:
         items = len(node.values)
@@ -366,7 +408,9 @@ class TypeCheckerTripleValueVisitor(TypeCheckerVisitor):
                 next = self.stack.pop()
                 new_type = get_widened_type_result(first, next)
                 if not is_successful(new_type):
-                    raise ErrorException(TypingListCompatibiltiyError(first, next))
+                    error = TypingListCompatibiltiyError(first, next)
+                    error.location = node.location
+                    raise ErrorException(error)
                 first = new_type.unwrap()
             self.stack.append(first)
             node.type = Some(first)

@@ -4,7 +4,8 @@ from xml.etree.ElementTree import Element
 import pytest
 
 from bpmncwpverify.builder.bpmn_builder import BpmnBuilder
-from bpmncwpverify.core.bpmn import Node
+from bpmncwpverify.core.bpmn import MessageFlow, Node, SequenceFlow
+from bpmncwpverify.core.error import BpmnStructureError, ErrorException
 
 
 def test_add_message_valid_input(mocker):
@@ -29,34 +30,35 @@ def test_add_message_valid_input(mocker):
     assert mock_target_node.add_in_msg.called
 
 
-def test_add_message_missing_refs(mocker):
-    mock_bpmn = mocker.MagicMock()
-    mock_msg_flow = mocker.MagicMock(spec=Element)
-
+def test_add_message_unknown_reference():
     builder = BpmnBuilder()
-    builder._bpmn = mock_bpmn
+    builder._bpmn.store_element(Node("target_id", "Target"))
+    message = MessageFlow("message_id", "Message")
 
-    with pytest.raises(Exception) as exc_info:
-        builder.with_message(mock_msg_flow, None, "target_id")
+    with pytest.raises(ErrorException) as exc_info:
+        builder.with_message(message, "missing_id", "target_id")
 
-    assert isinstance(exc_info.value, AssertionError)
+    error = exc_info.value.error
+    assert isinstance(error, BpmnStructureError)
+    assert error.node_id == message.id
+    assert (
+        error.error_msg == "Message flow references an unknown element ID: missing_id"
+    )
 
 
-def test_add_message_invalid_nodes(mocker):
-    mock_bpmn = mocker.Mock()
-    mock_msg_flow = mocker.MagicMock(spec=Element)
-    mock_bpmn.get_element_from_id_mapping.side_effect = lambda x: {
-        "source_id": "invalid_node",
-        "target_id": "invalid_node",
-    }[x]
-
+def test_add_message_invalid_nodes():
     builder = BpmnBuilder()
-    builder._bpmn = mock_bpmn
+    builder._bpmn.store_element(Node("source_id", "Source"))
+    builder._bpmn.store_element(SequenceFlow("target_id", "Sequence flow"))
+    message = MessageFlow("message_id", "Message")
 
-    with pytest.raises(Exception) as exc_info:
-        builder.with_message(mock_msg_flow, "source_id", "target_id")
+    with pytest.raises(ErrorException) as exc_info:
+        builder.with_message(message, "source_id", "target_id")
 
-    assert isinstance(exc_info.value, AssertionError)
+    error = exc_info.value.error
+    assert isinstance(error, BpmnStructureError)
+    assert error.node_id == message.id
+    assert error.error_msg == "Message flow endpoints must reference BPMN nodes"
 
 
 def test_check_messages_empty(mocker):

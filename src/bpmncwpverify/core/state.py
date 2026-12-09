@@ -1,4 +1,5 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from itertools import chain
 from typing import Any, Protocol, cast
 
 from antlr4 import CommonTokenStream, InputStream, ParseTreeWalker
@@ -23,6 +24,7 @@ from bpmncwpverify.core.error import (
     Error,
     ExpressionParseError,
     NotInitializedError,
+    SourceLocation,
     StartExpressionDisallowedAssignemntError,
     StateAntlrWalkerError,
     StateArraySizeError,
@@ -32,6 +34,7 @@ from bpmncwpverify.core.error import (
     UnassignedConstError,
     UnassignedVariableError,
 )
+from bpmncwpverify.core.source_map import locate_parse_error
 
 
 class HasText(Protocol):
@@ -145,8 +148,15 @@ class ThrowingErrorListener(ErrorListener):  # type: ignore[misc]
             msg (str): Error message passed along by the recognizer
             e (Exception): Exception associated with error
         """
-        msg = f"line {line}:{column} {msg}"
-        raise ParseCancellationException(msg)
+        msg = f"line {line}:{column + 1} {msg}"
+        exception = ParseCancellationException(msg)
+        length = (
+            max(0, offendingSymbol.stop - offendingSymbol.start + 1)
+            if offendingSymbol is not None
+            else 0
+        )
+        setattr(exception, "location", SourceLocation(line, column + 1, length))
+        raise exception
 
 
 def _get_parser(file_contents: str) -> Result[StateParser, Error]:
@@ -187,12 +197,14 @@ def _get_mmd_parser(file_contents: str) -> Result[StateMmdParser, Error]:
 def _parse_mmd_state(
     parser: StateMmdParser,
 ) -> Result[StateMmdParser.StateFileContext, Error]:
-    return safe(parser.stateFile)().alt(lambda exc: StateSyntaxError(str(exc)))
+    return safe(parser.stateFile)().alt(
+        lambda exc: locate_parse_error(StateSyntaxError(str(exc)), exc)
+    )
 
 
 def _parse_state(parser: StateParser) -> Result[StateParser.StateFileContext, Error]:
     result: Result[StateParser.StateFileContext, Error] = safe(parser.stateFile)().alt(
-        lambda exc: StateSyntaxError(str(exc))
+        lambda exc: locate_parse_error(StateSyntaxError(str(exc)), exc)
     )
     return result
 
@@ -482,12 +494,12 @@ class StateBuilder:
         self._vars.append(var_decl)
         return self
 
-    def build(self) -> Result["State", Error]:
+    def build(self, *, errors: list[Error] | None = None) -> Result["State", Error]:
         """
         Create a State object with the given lists of variables stored within itself
         """
         state = State(self._consts, self._enums, self._vars, self._arrays)
-        return state.type_check()
+        return state.type_check(errors=errors)
 
 
 class State:
@@ -512,13 +524,14 @@ class State:
         Adds variables to lists stored in StateBuilder object
         """
 
-        __slots__ = ["state_builder"]
+        __slots__ = ["errors", "state_builder"]
 
-        def __init__(self) -> None:
+        def __init__(self, errors: list[Error] | None = None) -> None:
             """
             Initialize _Listener object
             """
             super().__init__()
+            self.errors = errors
             self.state_builder: Result[StateBuilder, Error] = Success(StateBuilder())
 
         @staticmethod
@@ -669,7 +682,18 @@ class State:
                 type_: str = antlr_get_type_from_type_context(ctx)
 
                 number_node: TerminalNode = antlr_get_terminal_node_impl(ctx.ID(1))
-                size: int = int(antlr_get_text(number_node))
+                try:
+                    size = int(antlr_get_text(number_node))
+                except ValueError as exc:
+                    if self.errors is None:
+                        raise
+                    error = StateAntlrWalkerError(str(exc))
+                    size_token = number_node.getSymbol()
+                    error.location = SourceLocation(
+                        size_token.line, size_token.column + 1
+                    )
+                    self.errors.append(error)
+                    return builder
 
                 array_decl = ArrayDecl(id, type_, size, [], id_line, id_col)
                 return builder.with_array_decl(array_decl)
@@ -827,7 +851,9 @@ class State:
 
         return maybe_to_result(self._id2type, Error()).bind(_lookup)  # pyright: ignore[reportUnknownMemberType]
 
-    def type_check(self) -> Result["State", Error]:
+    def type_check(
+        self, *, errors: list[Error] | None = None
+    ) -> Result["State", Error]:
         """
         Run the given State object through various tests to make sure all variable declarations are type safe
         """
@@ -835,17 +861,22 @@ class State:
         self._str2var = Some({})
         self._str2enum = Some({})
         self._str2const = Some({})
-        result: Result[State, Error] = (
-            self._build_id_2_type_enums()  # pyright: ignore[reportUnknownMemberType]
-            .bind(lambda _: self._build_id_2_type_consts())
-            .bind(lambda _: self._build_id_2_type_vars())
-            .bind(lambda _: self._build_id_2_type_arrays())
-            .bind(lambda _: self._type_check_consts())
-            .bind(lambda _: self._type_check_vars())
-            .bind(lambda _: self._type_check_arrays())
-            .map(lambda _: self)
-        )
-        return result
+        first_error = len(errors) if errors is not None else 0
+        for error in chain(
+            self._build_id_2_type_enums(),
+            self._build_id_2_type_consts(),
+            self._build_id_2_type_vars(),
+            self._build_id_2_type_arrays(),
+            self._type_check_consts(),
+            self._type_check_vars(),
+            self._type_check_arrays(),
+        ):
+            if errors is None:
+                return Failure(error)
+            errors.append(error)
+        if errors is not None and len(errors) > first_error:
+            return Failure(errors[first_error])
+        return Success(self)
 
     def name_is_var(self, name: str) -> bool:
         """
@@ -969,38 +1000,29 @@ class State:
     def arrays(self) -> tuple[ArrayDecl, ...]:
         return tuple(self._arrays)
 
-    def _build_id_2_type_consts(self) -> Result[None, Error]:
+    def _build_id_2_type_consts(self) -> Iterator[Error]:
         """
         Adds const variables into id2type dictionary
         Verifies there are no two variables with the same name being declared twice
         """
 
-        def _find(
-            id2type: dict[str, TypeWithDeclLoc], str2const: dict[str, ConstDecl]
-        ) -> Result[None, Error]:
-            for const_decl in self._consts:
-                if const_decl.id in id2type:
-                    first = (id2type[const_decl.id]).decl_loc
-                    return Failure(
-                        StateMultipleDefinitionError(
-                            const_decl.id,
-                            const_decl.line,
-                            const_decl.col,
-                            first.line,
-                            first.col,
-                        )
-                    )
-                id2type[const_decl.id] = TypeWithDeclLoc(const_decl.type_, const_decl)
-                str2const[const_decl.id] = const_decl
-            return Success(None)
+        id2type = self._id2type.unwrap()
+        str2const = self._str2const.unwrap()
+        for const_decl in self._consts:
+            if const_decl.id in id2type:
+                first = id2type[const_decl.id].decl_loc
+                yield StateMultipleDefinitionError(
+                    const_decl.id,
+                    const_decl.line,
+                    const_decl.col,
+                    first.line,
+                    first.col,
+                )
+                continue
+            id2type[const_decl.id] = TypeWithDeclLoc(const_decl.type_, const_decl)
+            str2const[const_decl.id] = const_decl
 
-        return maybe_to_result(self._id2type, Error()).bind(  # pyright: ignore[reportUnknownMemberType]
-            lambda id2type: maybe_to_result(self._str2const, Error()).bind(  # pyright: ignore[reportUnknownMemberType]
-                lambda str2const: _find(id2type, str2const)
-            )
-        )
-
-    def _build_id_2_type_enums(self) -> Result[None, Error]:
+    def _build_id_2_type_enums(self) -> Iterator[Error]:
         """
         Adds enum variables into id2type dictionary
         Verifies there are no two variables with the same name being declared twice
@@ -1014,11 +1036,9 @@ class State:
         for i in self._enums:
             result = self._build_id_2_type_enum(i)
             if not_(is_successful)(result):
-                return result
+                yield result.failure()
 
-        return Success(None)
-
-    def _build_id_2_type_vars(self) -> Result[None, Error]:
+    def _build_id_2_type_vars(self) -> Iterator[Error]:
         """
         Adds var variables into id2type dictionary
         Verifies there are no two variables with the same name being declared twice
@@ -1032,11 +1052,9 @@ class State:
         for i in self._vars:
             result = self._build_id_2_type_var(i)
             if not_(is_successful)(result):
-                return result
+                yield result.failure()
 
-        return Success(None)
-
-    def _build_id_2_type_arrays(self) -> Result[None, Error]:
+    def _build_id_2_type_arrays(self) -> Iterator[Error]:
         """
         Adds array variables into id2type dictionary
         Verifies there are no two variables with the same name being declared twice
@@ -1050,9 +1068,7 @@ class State:
         for i in self._arrays:
             result = self._build_id_2_type_array(i)
             if not_(is_successful)(result):
-                return result
-
-        return Success(None)
+                yield result.failure()
 
     def _type_check_assigns(
         self, ltype: str, values: Iterable[AllowedValueDecl]
@@ -1073,47 +1089,47 @@ class State:
                 return cast(Result[None, Error], result)
         return Success(None)
 
-    def _type_check_consts(self) -> Result[None, Error]:
+    def _type_check_consts(self) -> Iterator[Error]:
         """
         Verify const variable declarations are type safe
 
         Args:
             state (State): State object to retrieve initial type
         """
-        for const_decl in self._consts:
+        for const_decl in self._str2const.unwrap().values():
             values = const_decl.init.map(lambda v: [v]).value_or([])
             result = self._type_check_assigns(const_decl.type_, values)
             if not_(is_successful)(result):
-                return result
-        return Success(None)
+                yield result.failure()
 
-    def _type_check_vars(self) -> Result[None, Error]:
+    def _type_check_vars(self) -> Iterator[Error]:
         """
         Verify vars variable declarations are type safe
 
         Args:
             state (State): State object to retrieve initial type
         """
-        for var_decl in self._vars:
+        for var_decl in self._str2var.unwrap().values():
             values = var_decl.allowed_values
             result = self._type_check_assigns(var_decl.type_, values)
             if not_(is_successful)(result):
-                return result
-        return Success(None)
+                yield result.failure()
 
-    def _type_check_arrays(self) -> Result[None, Error]:
+    def _type_check_arrays(self) -> Iterator[Error]:
         """
         Verify array variable declarations are type safe
 
         Args:
             state (State): State object to retrieve initial type
         """
+        id2type = self._id2type.unwrap()
         for array_decl in self._arrays:
+            if id2type[array_decl.id].decl_loc is not array_decl:
+                continue
             values = array_decl.values
             result = self._type_check_assigns(array_decl.type_, values)
             if not_(is_successful)(result):
-                return result
-        return Success(None)
+                yield result.failure()
 
     def _build_id_2_type_enum(self, enum_decl: EnumDecl) -> Result[None, Error]:
         """
@@ -1231,17 +1247,26 @@ class State:
         return result
 
     @staticmethod
-    def from_mmd_str(state_def: str) -> Result["State", Error]:
+    def from_mmd_str(
+        state_def: str, *, errors: list[Error] | None = None
+    ) -> Result["State", Error]:
+        def build_state(
+            context: StateMmdParser.StateFileContext,
+        ) -> Result[State, Error]:
+            return State._from_str(context, errors=errors)
+
         return flow(
             state_def,
             _get_mmd_parser,
             bind_result(_parse_mmd_state),
-            bind_result(State._from_str),
+            bind_result(build_state),
         )
 
     @staticmethod
     def _from_str(
         context: StateParser.StateFileContext | StateMmdParser.StateFileContext,
+        *,
+        errors: list[Error] | None = None,
     ) -> Result["State", Error]:
         """
         Return a State object from a valid tree, error otherwise
@@ -1253,15 +1278,19 @@ class State:
         @safe
         def walk_tree() -> State._Listener:
             walker: ParseTreeWalker = ParseTreeWalker.DEFAULT
-            listener = State._Listener()
+            listener = State._Listener(errors)
             walker.walk(listener, context)
             return listener
 
+        first_error = len(errors) if errors is not None else 0
         listner_result: Result[State._Listener, Error] = walk_tree().alt(
             lambda exc: StateAntlrWalkerError(str(exc))
         )
-        return listner_result.bind(  # pyright: ignore[reportUnknownMemberType]
+        result = listner_result.bind(  # pyright: ignore[reportUnknownMemberType]
             lambda listener: listener.state_builder.bind(  # pyright: ignore[reportArgumentType, reportUnknownMemberType]
-                lambda builder: builder.build()
+                lambda builder: builder.build(errors=errors)
             )
         )
+        if errors is not None and len(errors) > first_error:
+            return Failure(errors[first_error])
+        return result

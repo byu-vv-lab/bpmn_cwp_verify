@@ -12,6 +12,7 @@ from bpmncwpverify.core.error import (
     CwpNoParentEdgeError,
     CwpNoStartStateError,
 )
+from bpmncwpverify.core.typechecking import BOOL
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def test_check_expression_resolve(mocker, builder):
     mock_edge = mocker.MagicMock()
     builder._cwp.edges = {"parent": mock_edge}
     mock_feel = mocker.MagicMock()
-    mock_feel.type_check.return_value = Success(None)
+    mock_feel.type_check.return_value = Success(BOOL)
 
     mocker.patch.object(
         CwpEdge, "cleanup_expression", return_value="cleaned_expression"

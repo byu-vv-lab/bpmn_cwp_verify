@@ -21,7 +21,9 @@ from bpmncwpverify.core.error import (
     ExpressionRelationalNotError,
     ExpressionRelationCompatabilityError,
     ExpressionUnrecognizedID,
+    SourceLocation,
 )
+from bpmncwpverify.core.source_map import locate_parse_error
 from bpmncwpverify.core.state import (
     State,
     antlr_get_terminal_node_impl,
@@ -60,8 +62,10 @@ class ThrowingErrorListener(ErrorListener):  # type: ignore[misc]
             msg (str): Error message passed along by the recognizer
             e (Exception): Exception associated with error
         """
-        msg = f"line {line}:{column} {msg}"
-        raise ParseCancellationException(msg)
+        msg = f"line {line}:{column + 1} {msg}"
+        exception = ParseCancellationException(msg)
+        setattr(exception, "location", SourceLocation(line, column + 1))
+        raise exception
 
 
 def _get_parser(file_contents: str) -> Result[ExprParser, Error]:
@@ -98,7 +102,7 @@ def _parse_expressions(parser: ExprParser) -> Result[ExprParser.StartContext, Er
         return Success(tree)
     except ParseCancellationException as exception:
         msg = str(exception)
-        failure_value = ExpressionParseError(msg)
+        failure_value = locate_parse_error(ExpressionParseError(msg), exception)
         return Failure(failure_value)
 
 

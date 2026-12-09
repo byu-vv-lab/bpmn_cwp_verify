@@ -23,6 +23,7 @@ dependencies = [
 verify = "bpmncwpverify.cli:verify"
 cli_verify = "bpmncwpverify.client_cli.clientcli:cli_verify"
 generate-stubs = "bpmncwpverify.cli:generate_stubs"
+check = "bpmncwpverify.cli:check"
 
 [project.optional-dependencies]
 dev = [

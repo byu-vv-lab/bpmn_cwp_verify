@@ -9,6 +9,7 @@ from returns.result import Failure, Success
 from bpmncwpverify.core.error import ErrorException
 from bpmncwpverify.core.frontends.cwpMermaidParser import CwpMermaidParser
 from bpmncwpverify.core.state import State
+from bpmncwpverify.core.typechecking import BOOL
 
 
 class TestCwpMermaidParserBuilderListenerStates:
@@ -131,7 +132,7 @@ class TestCwpMermaidParserBuilderListenerEdges:
             "bpmncwpverify.core.frontends.cwpMermaidParser.CwpEdge.build_ast",
             return_value=mock_ast,
         )
-        mock_result = mocker.Mock()
+        mock_result = Success(BOOL)
         mock_ast.type_check.return_value = mock_result
         mocker.patch(
             "bpmncwpverify.core.frontends.cwpMermaidParser.is_successful",
@@ -219,7 +220,7 @@ class TestCwpMermaidParserFromMmd:
         )
 
         mock_tree = mocker.Mock()
-        mocker.patch.object(CwpMermaidParser, "_parse_tree", return_value=mock_tree)
+        mocker.patch.object(CwpMermaidParser, "parse_tree", return_value=mock_tree)
 
         mock_walker = mocker.Mock()
         mocker.patch(
@@ -246,7 +247,7 @@ class TestCwpMermaidParserFromMmd:
         error = ErrorException(inner_error)
 
         mocker.patch.object(
-            CwpMermaidParser, "_parse_tree", side_effect=ErrorException(error)
+            CwpMermaidParser, "parse_tree", side_effect=ErrorException(error)
         )
 
         mock_state = mocker.Mock()
@@ -262,7 +263,7 @@ class TestCwpMermaidParserFromMmd:
             "bpmncwpverify.core.frontends.cwpMermaidParser.CwpBuilder",
             return_value=mocker.Mock(),
         )
-        mocker.patch.object(CwpMermaidParser, "_parse_tree", return_value=mocker.Mock())
+        mocker.patch.object(CwpMermaidParser, "parse_tree", return_value=mocker.Mock())
         mocker.patch(
             "bpmncwpverify.core.frontends.cwpMermaidParser.ParseTreeWalker",
             side_effect=ErrorException("WALK_FAILED"),

@@ -8,6 +8,7 @@ from bpmncwpverify.core.error import (
     BpmnUnrecognizedElement,
     BpmnUnsupportedStartEvent,
     Error,
+    ErrorException,
 )
 from bpmncwpverify.core.feel import Feel
 
@@ -38,7 +39,9 @@ class BpmnElement:
     def from_xml(cls: type[T], element: Element) -> T:
         id = element.attrib.get("id")
         if not id:
-            raise Exception("Id cannot be None")
+            raise ErrorException(
+                BpmnStructureError(element.tag, "Missing required 'id' attribute")
+            )
         name: str = element.attrib.get("name", id)
 
         subclass_attrs = cls._extract_attributes(element)
@@ -268,9 +271,13 @@ class Task(Node):
             attributes = super()._extract_attributes(element)
             attributes["parent_task"] = element.attrib.get("attachedToRef")
 
-            assert attributes["parent_task"], (
-                f"Boundary Event: {element.attrib.get('id')} has no parent"
-            )
+            if not attributes["parent_task"]:
+                raise ErrorException(
+                    BpmnStructureError(
+                        element.get("id", "<boundaryEvent>"),
+                        "Missing required 'attachedToRef' attribute",
+                    )
+                )
 
             return attributes
 
@@ -461,7 +468,7 @@ class Process(BpmnElement):
             return self._start_states[key]
         elif key in self._flows:
             return self._flows[key]
-        raise Exception(
+        raise ErrorException(
             BpmnStructureError(key, "Key not found in any of the processe's elements")
         )
 

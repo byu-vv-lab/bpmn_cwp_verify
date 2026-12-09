@@ -1,7 +1,11 @@
 from returns.maybe import Maybe, Nothing
 
+from bpmncwpverify.core.error import SourceLocation
+
 
 class ExpressionNode:
+    location: SourceLocation | None = None
+
     def accept(self, visitor: "FeelVisitor") -> None:
         pass
 

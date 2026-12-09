@@ -1,6 +1,8 @@
 from typing import Any, cast
 
 from antlr4 import CommonTokenStream, InputStream, ParseTreeWalker
+from antlr4.error.ErrorStrategy import ParseCancellationException
+from antlr4.tree.Tree import ParseTreeListener, RuleNode
 from returns.functions import not_
 from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
@@ -10,15 +12,54 @@ from bpmncwpverify.antlr.CwpListener import CwpListener
 from bpmncwpverify.antlr.CwpParser import CwpParser
 from bpmncwpverify.builder.cwp_builder import CwpBuilder
 from bpmncwpverify.core.cwp import Cwp, CwpEdge, CwpState
-from bpmncwpverify.core.error import Error, ErrorException
-from bpmncwpverify.core.state import State
+from bpmncwpverify.core.error import (
+    CwpSyntaxError,
+    Error,
+    ErrorException,
+    FlowExpressionError,
+)
+from bpmncwpverify.core.feel import Feel
+from bpmncwpverify.core.source_map import ExpressionSource, locate_parse_error
+from bpmncwpverify.core.state import State, ThrowingErrorListener
+from bpmncwpverify.core.typechecking import BOOL
 
 
 class CwpMermaidParser:
+    class _CheckingWalker(ParseTreeWalker):  # type: ignore[misc]
+        def __init__(self, errors: list[Error]) -> None:
+            self.errors = errors
+
+        def exitRule(self, listener: ParseTreeListener, r: RuleNode) -> None:
+            try:
+                super().exitRule(listener, r)
+            except ErrorException as exc:
+                self.errors.append(exc.error)
+
     class _BuilderListener(CwpListener):
-        def __init__(self, builder: "CwpBuilder", state: State):
+        def __init__(
+            self, builder: "CwpBuilder", state: State, source: str | None = None
+        ):
             self.builder = builder
             self.state = state
+            self.source = source
+
+        def _parse_expression(
+            self, clause: Any
+        ) -> tuple[Feel, ExpressionSource | None]:
+            raw = clause.getText()
+            expression = CwpEdge.cleanup_expression(self._extract_expr_text(raw))
+            mapped = None
+            if self.source is not None:
+                start = clause.getSymbol().start + 1
+                mapped = ExpressionSource.from_slice(
+                    self.source, start, start + len(raw) - 1
+                ).with_cleaned_text(expression)
+            try:
+                return CwpEdge.build_ast(expression), mapped
+            except ErrorException as exc:
+                if mapped is not None:
+                    mapped.remap_error(exc.error)
+                raise
 
         def exitStartTransition(self, ctx: CwpParser.StartTransitionContext) -> None:
             target_node = cast(Any, ctx).ID()
@@ -34,14 +75,16 @@ class CwpMermaidParser:
 
             expr_clause_node = cast(Any, ctx).EXPR_CLAUSE()
             if expr_clause_node is not None:
-                raw_expr: str = expr_clause_node.getText()
-                raw_expr_text: str = self._extract_expr_text(raw_expr)
-                expr: str = CwpEdge.cleanup_expression(raw_expr_text)
-                edge.expression = CwpEdge.build_ast(expr)
+                edge.expression, mapped = self._parse_expression(expr_clause_node)
 
                 result = edge.parse_initial_values().bind(self._apply_initial_values)  # pyright: ignore[reportUnknownMemberType]
                 if not_(is_successful)(result):
-                    raise ErrorException(result.failure())
+                    error = result.failure()
+                    if mapped is not None:
+                        if error.location is None:
+                            error.location = edge.expression.ast.location
+                        mapped.remap_error(error)
+                    raise ErrorException(error)
 
             all_variables_assigned = self.state.assert_all_values_set()
             if not is_successful(all_variables_assigned):
@@ -80,14 +123,28 @@ class CwpMermaidParser:
 
             expr_clause_node = cast(Any, ctx).EXPR_CLAUSE()
             if expr_clause_node is not None:
-                raw_expr: str = expr_clause_node.getText()
-                raw_expr_text: str = self._extract_expr_text(raw_expr)
-                expr: str = CwpEdge.cleanup_expression(raw_expr_text)
-                edge.expression = CwpEdge.build_ast(expr)
+                edge.expression, mapped = self._parse_expression(expr_clause_node)
 
                 result = edge.expression.type_check(self.state)
                 if not_(is_successful)(result):
-                    raise ErrorException(result.failure())
+                    error = result.failure()
+                    if mapped is not None:
+                        mapped.remap_error(error)
+                    raise ErrorException(error)
+
+                if result.unwrap() != BOOL:
+                    expression = CwpEdge.cleanup_expression(
+                        self._extract_expr_text(expr_clause_node.getText())
+                    )
+                    error = FlowExpressionError(
+                        edge.id,
+                        expression,
+                        "Transition guard must evaluate to a bool",
+                    )
+                    error.location = edge.expression.ast.location
+                    if mapped is not None:
+                        mapped.remap_error(error)
+                    raise ErrorException(error)
 
             self.builder = self.builder.with_edge(
                 edge,
@@ -114,23 +171,38 @@ class CwpMermaidParser:
             return Success(None)
 
     @staticmethod
-    def _parse_tree(mmd_str: str) -> CwpParser.DiagramContext:
+    def parse_tree(mmd_str: str) -> CwpParser.DiagramContext:
         lexer = CwpLexer(InputStream(mmd_str))
+        lexer.removeErrorListeners()
+        lexer.addErrorListener(ThrowingErrorListener())
         token_stream = CommonTokenStream(lexer)
         parser = CwpParser(token_stream)
+        parser.removeErrorListeners()
+        parser.addErrorListener(ThrowingErrorListener())
 
         return cast(CwpParser.DiagramContext, cast(Any, parser).diagram())
 
     @staticmethod
-    def from_mmd(mmd_str: str, state: State) -> Result["Cwp", Error]:
-        listener = CwpMermaidParser._BuilderListener(CwpBuilder(), state)
+    def from_mmd(
+        mmd_str: str, state: State, *, errors: list[Error] | None = None
+    ) -> Result["Cwp", Error]:
+        listener = CwpMermaidParser._BuilderListener(CwpBuilder(), state, mmd_str)
+        first_error = len(errors) if errors is not None else 0
 
         try:
-            tree = CwpMermaidParser._parse_tree(mmd_str)
-            ParseTreeWalker().walk(listener, tree)
+            tree = CwpMermaidParser.parse_tree(mmd_str)
+            walker = (
+                ParseTreeWalker()
+                if errors is None
+                else CwpMermaidParser._CheckingWalker(errors)
+            )
+            walker.walk(listener, tree)
+        except ParseCancellationException as e:
+            return Failure(locate_parse_error(CwpSyntaxError(str(e)), e))
         except ErrorException as e:
             assert e.args, "Error does not have enough arguments"
             return Failure(e.error)
 
-        result: Result[Cwp, Error] = listener.builder.build()
-        return result
+        if errors is not None and len(errors) > first_error:
+            return Failure(errors[first_error])
+        return listener.builder.build()
