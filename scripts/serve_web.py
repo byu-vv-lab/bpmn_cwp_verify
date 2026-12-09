@@ -30,7 +30,7 @@ class BundleHandler(SimpleHTTPRequestHandler):
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default="127.0.0.1", help="address to listen on")
-    parser.add_argument("--port", type=int, default=3000, help="port to listen on")
+    parser.add_argument("--port", type=int, default=3300, help="port to listen on")
     args = parser.parse_args()
     if not (BUNDLE / "index.html").is_file():
         parser.error("Build the site first with python scripts/build_web.py.")

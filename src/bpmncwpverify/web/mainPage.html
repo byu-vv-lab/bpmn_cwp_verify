@@ -108,12 +108,18 @@
     }
     .zoom-button:disabled { cursor: default; opacity: .5; }
     .zoom-level { min-width: 44px; color: var(--muted); font-size: .8rem; text-align: center; }
-    .preview {
-      display: grid; min-height: 230px; max-height: min(460px, 65vh); place-items: start; overflow: auto; padding: 12px;
+    .preview, .bpmn-preview {
       border: 1px solid var(--line); border-radius: 10px; background-color: #fff;
       background-image: radial-gradient(#dfe6f0 .8px, transparent .8px); background-size: 18px 18px;
     }
+    .preview {
+      display: grid; min-height: 230px; max-height: min(460px, 65vh); place-items: start; overflow: auto; padding: 12px;
+    }
     .preview svg { max-width: 100%; height: auto; }
+    .bpmn-preview { position: relative; height: clamp(200px, 50vh, 400px); overflow: hidden; }
+    .bpmn-preview-canvas { position: absolute; inset: 0; }
+    .bpmn-preview-canvas[aria-hidden="true"] { visibility: hidden; }
+    .bpmn-preview-status { position: absolute; inset: 12px 12px auto; margin: 0; color: var(--muted); }
     .preview-error { color: var(--red); font-size: .86rem; }
     .actions { display: flex; align-items: center; gap: 14px; margin-top: 22px; }
     .primary-button {
@@ -222,8 +228,22 @@
             <input type="file" id="bpmnData" name="bpmnData" required aria-describedby="bpmnDiagnostics">
             <div id="bpmnContainer" class="editor-card" hidden>
               <h3>BPMN XML source</h3>
-              <div class="source-editor">
-                <textarea id="bpmnText" aria-label="Editable BPMN XML source" aria-describedby="bpmnDiagnostics" spellcheck="false" autocapitalize="off"></textarea>
+              <div class="editor-grid">
+                <div class="source-editor">
+                  <textarea id="bpmnText" aria-label="Editable BPMN XML source" aria-describedby="bpmnDiagnostics" spellcheck="false" autocapitalize="off"></textarea>
+                </div>
+                <div class="preview-wrap">
+                  <div class="preview-toolbar" id="bpmnPreviewControls">
+                    <span class="preview-label">Live preview</span>
+                    <button class="zoom-button" type="button" data-zoom="out" aria-label="Zoom out BPMN preview" aria-controls="bpmnPreview" disabled>−</button>
+                    <button class="zoom-button" type="button" data-zoom="in" aria-label="Zoom in BPMN preview" aria-controls="bpmnPreview" disabled>+</button>
+                    <button class="zoom-button" type="button" data-zoom="fit" aria-label="Fit BPMN preview" aria-controls="bpmnPreview" disabled>Fit</button>
+                  </div>
+                  <div class="bpmn-preview">
+                    <div id="bpmnPreview" class="bpmn-preview-canvas" role="region" aria-label="BPMN diagram" aria-hidden="true"></div>
+                    <p id="bpmnPreviewStatus" class="bpmn-preview-status" role="status"></p>
+                  </div>
+                </div>
               </div>
             </div>
             <div class="diagnostics" id="bpmnDiagnostics" aria-live="polite"></div>

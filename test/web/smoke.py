@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "test" / "resources" / "simple_example"
 LAMBDA = "https://*.lambda-url.us-east-1.on.aws/**"
 MERMAID = "https://cdn.jsdelivr.net/npm/mermaid@*/dist/mermaid.min.js"
+BPMN_ASSETS = "https://cdn.jsdelivr.net/npm/bpmn-js@*/dist/**"
 REPORT = "Mock Spin verification report"
 PREVIEW_SCRIPT = """
 window.mermaid = {
@@ -25,6 +26,31 @@ window.mermaid = {
       width="100%" style="max-width: 320px"><title>Test preview</title></svg>`;
     return { svg };
   },
+};
+"""
+BPMN_VIEWER_SCRIPT = """
+window.bpmnImports = [];
+window.BpmnJS = class {
+  constructor({ container }) {
+    this.container = container;
+  }
+  get() {
+    return { zoom() {}, stepZoom() {} };
+  }
+  async importXML(xml) {
+    const document = new DOMParser().parseFromString(xml, 'application/xml');
+    if (document.querySelector('parsererror')) throw new Error('Invalid XML');
+    const diagrams = document.getElementsByTagNameNS(
+      'http://www.omg.org/spec/BPMN/20100524/DI', 'BPMNDiagram'
+    );
+    if (diagrams.length === 0) throw new Error('no diagram to display');
+    const name = document.getElementById('Task_1').getAttribute('name');
+    window.bpmnImports.push(name);
+    if (name === 'Superseded task') {
+      await new Promise((resolve) => { window.releaseBpmnImport = resolve; });
+    }
+    this.container.textContent = name;
+  }
 };
 """
 HOLD_WORKER_RESULTS = """
@@ -109,6 +135,15 @@ class BrowserSmoke(unittest.TestCase):
                 content_type="application/javascript", body=PREVIEW_SCRIPT
             ),
         )
+        self.page.route(BPMN_ASSETS, self.fulfill_bpmn_asset)
+
+    def fulfill_bpmn_asset(self, route) -> None:
+        if route.request.url.endswith(".js"):
+            route.fulfill(
+                content_type="application/javascript", body=BPMN_VIEWER_SCRIPT
+            )
+        else:
+            route.fulfill(content_type="text/css", body="")
 
     def fulfill_lambda(self, route) -> None:
         headers = {
@@ -332,6 +367,70 @@ class BrowserSmoke(unittest.TestCase):
         expect(zoom_out).to_be_disabled()
         expect(state_level).to_have_text("50%")
         expect(state_svg).to_have_css("width", "160px")
+
+    def test_bpmn_preview_updates_and_discards_superseded_import(self) -> None:
+        self.page.goto(self.url)
+        source = self.fixture("test_bpmn.bpmn")
+        preview = self.page.locator("#bpmnPreview")
+        status = self.page.locator("#bpmnPreviewStatus")
+        fit = self.page.get_by_role("button", name="Fit BPMN preview")
+
+        self.upload(
+            "bpmn", "superseded.bpmn", source.replace("Increment_x", "Superseded task")
+        )
+        self.page.wait_for_function("typeof releaseBpmnImport === 'function'")
+        self.upload("bpmn", "latest.bpmn", source)
+        expect(self.page.locator("#bpmnText")).to_have_value(source)
+        expect(
+            self.page.locator(".source-editor + #bpmnDiagnostics + .preview-wrap")
+        ).to_be_visible()
+        expect(preview).to_be_hidden()
+        expect(fit).to_be_disabled()
+        self.assertEqual(self.page.evaluate("bpmnImports"), ["Superseded task"])
+        self.page.evaluate("releaseBpmnImport()")
+        expect(preview).to_have_text("Increment_x")
+        expect(preview).to_be_visible()
+        expect(fit).to_be_enabled()
+
+        self.edit("bpmnText", "")
+        expect(status).to_have_text("Add BPMN XML to see a preview.")
+        expect(preview).to_be_hidden()
+
+        self.edit("bpmnText", "<definitions>")
+        expect(status).to_contain_text("Invalid XML")
+        expect(preview).to_be_hidden()
+        expect(fit).to_be_disabled()
+
+        self.edit(
+            "bpmnText", source.split("  <bpmndi:BPMNDiagram", 1)[0] + "</definitions>"
+        )
+        expect(status).to_contain_text("BPMN diagram layout data")
+        expect(preview).to_be_hidden()
+
+        self.edit("bpmnText", source.replace("Increment_x", "Edited task"))
+        expect(preview).to_have_text("Edited task")
+        expect(preview).to_be_visible()
+        expect(status).to_be_empty()
+        expect(fit).to_be_enabled()
+
+        self.page.locator("#bpmnData").set_input_files([])
+        expect(self.page.locator("#bpmnContainer")).to_be_hidden()
+
+    def test_bpmn_viewer_load_failure_keeps_verification_available(self) -> None:
+        self.page.route(BPMN_ASSETS, lambda route: route.abort())
+        self.page.goto(self.url)
+        self.upload_valid()
+        expect(self.page.locator("#bpmnPreviewStatus")).to_contain_text(
+            "Could not load the BPMN viewer"
+        )
+        self.expect_passes()
+        self.run_verification()
+        self.assertEqual(self.posts[0]["bpmn"], self.fixture("test_bpmn.bpmn"))
+
+        self.page.unroute(BPMN_ASSETS)
+        self.page.route(BPMN_ASSETS, self.fulfill_bpmn_asset)
+        self.edit("bpmnText", self.fixture("test_bpmn.bpmn") + "\n")
+        expect(self.page.locator("#bpmnPreview")).to_be_visible()
 
     def test_highlights_follow_editor_scroll_and_resize(self) -> None:
         self.page.goto(self.url)

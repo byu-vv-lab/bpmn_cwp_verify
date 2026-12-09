@@ -341,11 +341,115 @@ async function renderMermaid(entry, version) {
   entry.refreshZoom();
 }
 
+async function loadBpmnViewer() {
+  const base = 'https://cdn.jsdelivr.net/npm/bpmn-js@18.33.1/dist/';
+  const script = document.createElement('script');
+  script.src = `${base}bpmn-navigated-viewer.production.min.js`;
+  const styles = ['diagram-js.css', 'bpmn-js.css'].map((name) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = `${base}assets/${name}`;
+    return link;
+  });
+  const assets = [...styles, script];
+  const loadError = 'Could not load the BPMN viewer. Check your internet connection.';
+  let timeout;
+
+  try {
+    const loaded = assets.map((asset) => new Promise((resolve, reject) => {
+      asset.onload = resolve;
+      asset.onerror = () => reject(new Error(loadError));
+      document.head.append(asset);
+    }));
+    const deadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error(loadError)), 12_000);
+    });
+    await Promise.race([Promise.all(loaded), deadline]);
+    if (typeof window.BpmnJS !== 'function') throw new Error(loadError);
+    return window.BpmnJS;
+  } catch (error) {
+    for (const asset of assets) asset.remove();
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function configureBpmnPreview() {
+  const container = byId('bpmnPreview');
+  const status = byId('bpmnPreviewStatus');
+  const toolbar = byId('bpmnPreviewControls');
+  const buttons = toolbar.querySelectorAll('button');
+  let viewer;
+  let viewerLoad;
+  let version = 0;
+  let timer;
+  let imports = Promise.resolve();
+
+  function display(ready, message = '', error = false) {
+    container.setAttribute('aria-hidden', String(!ready));
+    status.classList.toggle('preview-error', error);
+    status.textContent = message;
+    for (const button of buttons) button.disabled = !ready;
+  }
+
+  function fit() {
+    viewer.get('canvas').zoom('fit-viewport');
+  }
+
+  toolbar.querySelector('[data-zoom="in"]').addEventListener('click', () => viewer.get('zoomScroll').stepZoom(1));
+  toolbar.querySelector('[data-zoom="out"]').addEventListener('click', () => viewer.get('zoomScroll').stepZoom(-1));
+  toolbar.querySelector('[data-zoom="fit"]').addEventListener('click', fit);
+
+  async function render(xml, requestedVersion) {
+    if (requestedVersion !== version) return;
+    try {
+      viewerLoad ??= loadBpmnViewer().catch((error) => {
+        viewerLoad = undefined;
+        throw error;
+      });
+      const Viewer = await viewerLoad;
+      if (requestedVersion !== version) return;
+
+      // Keep ordinary wheel scrolling available on the page.
+      viewer ??= new Viewer({ container, zoomScroll: { enabled: false } });
+      await viewer.importXML(xml);
+      if (requestedVersion !== version) return;
+      fit();
+      display(true);
+    } catch (error) {
+      if (requestedVersion !== version) return;
+      const message = error.message === 'no diagram to display'
+        ? 'This file needs BPMN diagram layout data (BPMN DI) to show a preview.'
+        : `Could not render the BPMN preview. ${error.message}`;
+      display(false, message, true);
+    }
+  }
+
+  return (xml, delay = 0) => {
+    const requestedVersion = ++version;
+    clearTimeout(timer);
+    if (!xml?.trim()) {
+      display(false, xml === undefined ? '' : 'Add BPMN XML to see a preview.');
+      return;
+    }
+
+    display(false, 'Rendering BPMN preview…');
+    // importXML changes the viewer's canvas, so let the previous import finish first.
+    const enqueue = () => {
+      imports = imports.then(() => render(xml, requestedVersion));
+    };
+    if (delay) timer = setTimeout(enqueue, delay);
+    else enqueue();
+  };
+}
+
 for (const [key, entry] of Object.entries(documents)) {
   const input = byId(`${key}Data`);
   entry.diagnostics = byId(`${key}Diagnostics`);
   const uploadCard = entry.diagnostics.parentElement;
   const sourceField = entry.editor.parentElement;
+  const updateBpmnPreview = key === 'bpmn' ? configureBpmnPreview() : undefined;
   entry.highlight = configureHighlights(entry.editor);
   if (entry.preview) {
     entry.previewVersion = 0;
@@ -356,6 +460,7 @@ for (const [key, entry] of Object.entries(documents)) {
     const file = input.files[0];
     const selection = file ? { supported: key === 'bpmn' || /\.mmd$/i.test(file.name) } : undefined;
     entry.selection = selection;
+    updateBpmnPreview?.();
 
     if (entry.preview) {
       entry.previewVersion += 1;
@@ -383,12 +488,14 @@ for (const [key, entry] of Object.entries(documents)) {
       sourceField.after(entry.diagnostics);
       entry.card.hidden = false;
       if (entry.preview) renderMermaid(entry, entry.previewVersion);
+      updateBpmnPreview?.(entry.editor.value);
     }
     if (selection.supported || selection.error) scheduleCheck();
     else sourceChanges.dispatchEvent(new Event('change'));
   });
 
   entry.editor.addEventListener('input', () => {
+    updateBpmnPreview?.(entry.editor.value, EDIT_DELAY_MS);
     if (entry.preview) {
       const version = ++entry.previewVersion;
       clearTimeout(entry.previewTimeout);
